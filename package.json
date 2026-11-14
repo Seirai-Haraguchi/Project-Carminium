@@ -22,9 +22,10 @@
     "build:dir": "node scripts/sync-version.js && electron-builder --win --dir",
     "build:portable": "node scripts/sync-version.js && electron-builder --win portable",
     "build:linux": "node scripts/sync-version.js && npm run build:native:linux && electron-builder --linux",
-    "build:all": "npm run build:native && npm run rebuild && npm run build"
-    ,"test:automix": "node scripts/bench/automix_upgrade_test.js"
-    ,"test:spatial": "node scripts/bench/spatial_worklet_test.js && node scripts/bench/spatial_bench.js"
+    "build:all": "npm run build:native && npm run rebuild && npm run build",
+    "test:automix": "node scripts/bench/automix_upgrade_test.js",
+    "test:spatial": "node scripts/bench/spatial_worklet_test.js && node scripts/bench/spatial_bench.js",
+    "gen:icon": "node scripts/gen_app_icon.js"
   },
   "engines": {
     "node": ">=22.12.0"
@@ -54,6 +55,7 @@
       "web/**/*",
       "build/icon.png",
       "build/icon-dark.png",
+      "build/app-icon.ico",
       "build/thumbar/*.png",
       "version.json",
       "package.json",
@@ -101,7 +103,8 @@
         "electron/bin/carminium_audio.dll",
         "electron/bin/ffmpeg.exe",
         "electron/bin/ffprobe.exe"
-      ]
+      ],
+      "icon": "build/app-icon.ico"
     },
     "portable": {
       "artifactName": "${productName}-${version}-portable.exe"

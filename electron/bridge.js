@@ -2202,6 +2202,15 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
   }
 
   floatingWindowOptions() {
+    // 🔴 不给 icon 的话，迷你播放器在任务栏/Alt-Tab 里是 Electron 默认图标。
+    let icon = null;
+    try {
+      const p = path.join(__dirname, '..', 'build', 'app-icon.ico');
+      if (fs.existsSync(p)) {
+        const img = nativeImage.createFromPath(p);
+        if (!img.isEmpty()) icon = img;
+      }
+    } catch {  }
     return {
       width: 420,
       height: 191,
@@ -2219,6 +2228,7 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       backgroundColor: '#202020',
       autoHideMenuBar: true,
       title: 'Mini Window | Project Carminium',
+      ...(icon ? { icon } : {}),
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
       },

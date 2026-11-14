@@ -557,28 +557,32 @@ if (app && process.platform === 'win32') {
   let iconPathForLog = null;
   const appDataDir = process.env.APPDATA;
 
+  // 打包时就生成好的多尺寸 ICO（scripts/gen_app_icon.js，16~256 七档）。便携版的 execPath
+  // 落在 %TEMP% 里，AUMID 的 IconResource / IconUri 只能指向固定路径，所以必须把它落到 userData 旁边。
+  // 🔴 别再「把原图 PNG 直接塞进 ICO」：1073×1073 的 PNG 配上 256×256 的头是非法结构，
+  //    资源管理器解不出来就回落成 Electron 默认图标（任务栏那个原子标就是这么来的）。
+  const SHIPPED_ICO = path.join(__dirname, '..', 'build', 'app-icon.ico');
+
+  // 兜底：没有预生成 ICO 时，用 nativeImage 缩一张 256 的图，按规范打包成单条 PNG 条目的 ICO。
   function _generateIcoFromPngSync(pngPath, icoPath) {
-    const pngBuffer = fs.readFileSync(pngPath);
-    const w = pngBuffer.readUInt32BE(16);
-    const h = pngBuffer.readUInt32BE(20);
+    const img = nativeImage.createFromPath(pngPath);
+    if (img.isEmpty()) throw new Error('nativeImage 读不出 ' + pngPath);
+    const pngBuffer = img.resize({ width: 256, height: 256, quality: 'best' }).toPNG();
 
-    const icoHeader = Buffer.alloc(6);
-    icoHeader.writeUInt16LE(0, 0);
-    icoHeader.writeUInt16LE(1, 2);
-    icoHeader.writeUInt16LE(1, 4);
+    const icoBuffer = Buffer.alloc(22);
+    icoBuffer.writeUInt16LE(0, 0);              // reserved
+    icoBuffer.writeUInt16LE(1, 2);              // type = icon
+    icoBuffer.writeUInt16LE(1, 4);              // count
+    icoBuffer.writeUInt8(0, 6);                 // width 0 => 256
+    icoBuffer.writeUInt8(0, 7);                 // height 0 => 256
+    icoBuffer.writeUInt8(0, 8);                 // 调色板
+    icoBuffer.writeUInt8(0, 9);                 // reserved
+    icoBuffer.writeUInt16LE(1, 10);             // planes
+    icoBuffer.writeUInt16LE(32, 12);            // bit count
+    icoBuffer.writeUInt32LE(pngBuffer.length, 14);
+    icoBuffer.writeUInt32LE(22, 18);
 
-    const icoEntry = Buffer.alloc(16);
-    icoEntry.writeUInt8(w >= 256 ? 0 : w, 0);
-    icoEntry.writeUInt8(h >= 256 ? 0 : h, 1);
-    icoEntry.writeUInt8(0, 2);
-    icoEntry.writeUInt8(0, 3);
-    icoEntry.writeUInt16LE(1, 4);
-    icoEntry.writeUInt16LE(32, 6);
-    icoEntry.writeUInt32LE(pngBuffer.length, 8);
-    icoEntry.writeUInt32LE(22, 12);
-
-    const icoBuffer = Buffer.concat([icoHeader, icoEntry, pngBuffer]);
-    fs.writeFileSync(icoPath, icoBuffer);
+    fs.writeFileSync(icoPath, Buffer.concat([icoBuffer, pngBuffer]));
     return icoPath;
   }
 
@@ -594,7 +598,11 @@ if (app && process.platform === 'win32') {
       if (!fs.existsSync(stableDir)) {
         fs.mkdirSync(stableDir, { recursive: true });
       }
-      if (fs.existsSync(sourceIconPath)) {
+      // 每次启动都覆盖：机器上可能还留着旧版本生成的那个坏 ICO。
+      if (fs.existsSync(SHIPPED_ICO)) {
+        fs.copyFileSync(SHIPPED_ICO, stableIcoPath);
+        console.log('[main] Copied multi-size ICO:', stableIcoPath);
+      } else if (fs.existsSync(sourceIconPath)) {
         try {
           _generateIcoFromPngSync(sourceIconPath, stableIcoPath);
           console.log('[main] Generated ICO file:', stableIcoPath);
@@ -616,13 +624,15 @@ if (app && process.platform === 'win32') {
 
   if (!iconUriValue) {
     const sourceIconPath = path.join(__dirname, '..', 'build', 'icon.png');
-    const fallbackIcoPath = path.join(__dirname, '..', 'build', 'app-icon.ico');
-    if (fs.existsSync(sourceIconPath)) {
+    if (fs.existsSync(SHIPPED_ICO)) {
+      // 打包内的 asar 是只读的，这里只读不写。
+      iconUriValue = SHIPPED_ICO;
+      iconPathForLog = SHIPPED_ICO;
+    } else if (fs.existsSync(sourceIconPath)) {
       try {
-        _generateIcoFromPngSync(sourceIconPath, fallbackIcoPath);
-        iconUriValue = fallbackIcoPath;
-        iconPathForLog = fallbackIcoPath;
-        console.log('[main] Generated fallback ICO:', fallbackIcoPath);
+        _generateIcoFromPngSync(sourceIconPath, path.join(__dirname, '..', 'build', 'app-icon.ico'));
+        iconUriValue = path.join(__dirname, '..', 'build', 'app-icon.ico');
+        iconPathForLog = iconUriValue;
       } catch (icoErr) {
         iconUriValue = sourceIconPath;
         iconPathForLog = sourceIconPath;
@@ -853,9 +863,20 @@ function _loadAppIcon(isDark) {
   for (const name of [primary, fallback]) {
     const iconPath = path.join(__dirname, '..', 'build', name);
     try {
-      if (fs.existsSync(iconPath)) return nativeImage.createFromPath(iconPath);
+      if (fs.existsSync(iconPath)) {
+        const img = nativeImage.createFromPath(iconPath);
+        if (!img.isEmpty()) return img;
+      }
     } catch {  }
   }
+  // 最后兜到多尺寸 ICO：再往回退一步就是 Electron 默认图（任务栏上的原子标）。
+  try {
+    const icoPath = path.join(__dirname, '..', 'build', 'app-icon.ico');
+    if (fs.existsSync(icoPath)) {
+      const img = nativeImage.createFromPath(icoPath);
+      if (!img.isEmpty()) return img;
+    }
+  } catch {  }
   return null;
 }
 
