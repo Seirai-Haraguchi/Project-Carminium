@@ -16,8 +16,10 @@ const path = require('path');
 const sharp = require('sharp');
 
 const ROOT = path.resolve(__dirname, '..');
-const SRC = path.join(ROOT, 'build', 'icon.png');
-const OUT = path.join(ROOT, 'build', 'app-icon.ico');
+const SOURCES = [
+  { src: path.join(ROOT, 'build', 'icon.png'), out: path.join(ROOT, 'build', 'app-icon.ico') },
+  { src: path.join(ROOT, 'build', 'icon-dark.png'), out: path.join(ROOT, 'build', 'app-icon-dark.ico') },
+];
 
 const SIZES = [16, 24, 32, 48, 64, 128, 256];
 const PNG_SIZES = new Set([128, 256]);
@@ -61,12 +63,12 @@ function dibFromRgba(rgba, size) {
   return Buffer.concat([header, xor, mask]);
 }
 
-async function main() {
-  if (!fs.existsSync(SRC)) throw new Error(`source icon not found: ${SRC}`);
+async function buildIco(src, out) {
+  if (!fs.existsSync(src)) throw new Error(`source icon not found: ${src}`);
 
   const entries = [];
   for (const size of SIZES) {
-    const resized = sharp(SRC).resize(size, size, {
+    const resized = sharp(src).resize(size, size, {
       fit: 'contain',
       background: { r: 0, g: 0, b: 0, alpha: 0 },
       kernel: 'lanczos3',
@@ -97,9 +99,14 @@ async function main() {
     offset += entry.payload.length;
   });
 
-  fs.writeFileSync(OUT, Buffer.concat([dir, ...entries.map((e) => e.payload)]));
-  const total = fs.statSync(OUT).size;
-  console.log(`[gen:icon] ${path.relative(ROOT, OUT)}  ${entries.length} entries  ${total} bytes`);
+  fs.writeFileSync(out, Buffer.concat([dir, ...entries.map((e) => e.payload)]));
+  console.log(
+    `[gen:icon] ${path.relative(ROOT, out)}  ${entries.length} entries  ${fs.statSync(out).size} bytes`
+  );
+}
+
+async function main() {
+  for (const { src, out } of SOURCES) await buildIco(src, out);
   console.log('[gen:icon] sizes: ' + SIZES.join(', '));
 }
 

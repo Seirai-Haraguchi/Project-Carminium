@@ -557,11 +557,18 @@ if (app && process.platform === 'win32') {
   let iconPathForLog = null;
   const appDataDir = process.env.APPDATA;
 
-  // 打包时就生成好的多尺寸 ICO（scripts/gen_app_icon.js，16~256 七档）。便携版的 execPath
-  // 落在 %TEMP% 里，AUMID 的 IconResource / IconUri 只能指向固定路径，所以必须把它落到 userData 旁边。
+  // 打包时就生成好的多尺寸 ICO（scripts/gen_app_icon.js，16~256 七档，亮/暗各一份）。
+  // 便携版的 execPath 落在 %TEMP% 里，AUMID 的 IconResource / IconUri 只能指向固定路径，
+  // 所以必须把它落到 userData 旁边。
   // 🔴 别再「把原图 PNG 直接塞进 ICO」：1073×1073 的 PNG 配上 256×256 的头是非法结构，
-  //    资源管理器解不出来就回落成 Electron 默认图标（任务栏那个原子标就是这么来的）。
+  //    资源管理器解不出来就回落成 Electron 默认图标。单张 256 也够用但小尺寸会糊。
   const SHIPPED_ICO = path.join(__dirname, '..', 'build', 'app-icon.ico');
+  const SHIPPED_ICO_DARK = path.join(__dirname, '..', 'build', 'app-icon-dark.ico');
+
+  function _shippedIco(isDark) {
+    const p = isDark ? SHIPPED_ICO_DARK : SHIPPED_ICO;
+    return fs.existsSync(p) ? p : (fs.existsSync(SHIPPED_ICO) ? SHIPPED_ICO : null);
+  }
 
   // 兜底：没有预生成 ICO 时，用 nativeImage 缩一张 256 的图，按规范打包成单条 PNG 条目的 ICO。
   function _generateIcoFromPngSync(pngPath, icoPath) {
@@ -599,9 +606,10 @@ if (app && process.platform === 'win32') {
         fs.mkdirSync(stableDir, { recursive: true });
       }
       // 每次启动都覆盖：机器上可能还留着旧版本生成的那个坏 ICO。
-      if (fs.existsSync(SHIPPED_ICO)) {
-        fs.copyFileSync(SHIPPED_ICO, stableIcoPath);
-        console.log('[main] Copied multi-size ICO:', stableIcoPath);
+      const shipped = _shippedIco(nativeTheme.shouldUseDarkColors);
+      if (shipped) {
+        fs.copyFileSync(shipped, stableIcoPath);
+        console.log('[main] Copied multi-size ICO:', shipped, '->', stableIcoPath);
       } else if (fs.existsSync(sourceIconPath)) {
         try {
           _generateIcoFromPngSync(sourceIconPath, stableIcoPath);
@@ -624,10 +632,11 @@ if (app && process.platform === 'win32') {
 
   if (!iconUriValue) {
     const sourceIconPath = path.join(__dirname, '..', 'build', 'icon.png');
-    if (fs.existsSync(SHIPPED_ICO)) {
+    const shipped = _shippedIco(nativeTheme.shouldUseDarkColors);
+    if (shipped) {
       // 打包内的 asar 是只读的，这里只读不写。
-      iconUriValue = SHIPPED_ICO;
-      iconPathForLog = SHIPPED_ICO;
+      iconUriValue = shipped;
+      iconPathForLog = shipped;
     } else if (fs.existsSync(sourceIconPath)) {
       try {
         _generateIcoFromPngSync(sourceIconPath, path.join(__dirname, '..', 'build', 'app-icon.ico'));
@@ -733,6 +742,46 @@ if (app && process.platform === 'win32') {
     console.warn('[main] No icon path available — IconUri will not be set');
   }
 
+  // 🔴 抢注 AUMID 的残留快捷方式必须清掉：shell 解析「这坨进程是谁」时，拿的是
+  //    「同 AUMID 的快捷方式」的名字和图标。dev 跑一次会在开始菜单留下 Electron.lnk
+  //    （目标 node_modules\electron\dist\electron.exe、icon 为空），之后媒体控制卡、
+  //    任务栏、通知里全都显示成 Electron + 原子标 —— exe 自己的图标再对也没用。
+  function _purgeStaleAumidShortcuts(aumid, keepDisplayName) {
+    const roots = [
+      path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+      path.join(process.env.APPDATA || '', 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar'),
+    ];
+    const keep = (keepDisplayName + '.lnk').toLowerCase();
+    const removed = [];
+    const walk = (dir, depth) => {
+      if (depth < 0) return;
+      let entries = [];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) { walk(full, depth - 1); continue; }
+        if (!entry.name.toLowerCase().endsWith('.lnk')) continue;
+        if (entry.name.toLowerCase() === keep) continue;
+        let info = null;
+        try { info = shell.readShortcutLink(full); } catch { continue; }
+        if (!info || String(info.appUserModelId || '') !== aumid) continue;
+        try {
+          fs.unlinkSync(full);
+          removed.push(full);
+        } catch (e) {
+          console.warn('[main] Failed to remove stale shortcut:', full, e.message);
+        }
+      }
+    };
+    for (const root of roots) walk(root, 2);
+    return removed;
+  }
+
+  const staleShortcuts = _purgeStaleAumidShortcuts(AUMID, APP_DISPLAY_NAME);
+  if (staleShortcuts.length) {
+    console.log('[main] Removed stale AUMID shortcuts:', staleShortcuts.join(' | '));
+  }
+
   const startMenuShortcut = _ensureStartMenuShortcut(
     AUMID,
     APP_DISPLAY_NAME,
@@ -794,11 +843,17 @@ if (app && process.platform === 'win32') {
     const sourceIconPath = path.join(__dirname, '..', 'build', sourceName);
     try {
       if (!fs.existsSync(stableDir)) fs.mkdirSync(stableDir, { recursive: true });
-      if (!fs.existsSync(sourceIconPath)) {
-        console.warn('[main] Missing source icon for theme:', sourceIconPath);
-        return;
+      // 🔴 这里以前无条件用 PNG 现生成单张 256 的 ICO，会把启动时复制过来的多尺寸版本覆盖掉。
+      const shipped = _shippedIco(isDark);
+      if (shipped) {
+        fs.copyFileSync(shipped, stableIcoPath);
+      } else {
+        if (!fs.existsSync(sourceIconPath)) {
+          console.warn('[main] Missing source icon for theme:', sourceIconPath);
+          return;
+        }
+        _generateIcoFromPngSync(sourceIconPath, stableIcoPath);
       }
-      _generateIcoFromPngSync(sourceIconPath, stableIcoPath);
       const regKey = 'HKCU\\Software\\Classes\\AppUserModelId\\' + AUMID;
       _reg(['DELETE', regKey, '/v', 'IconUri', '/f']);
       _reg(['ADD', regKey, '/v', 'IconUri', '/t', 'REG_SZ', '/d', stableIcoPath, '/f']);
@@ -870,13 +925,15 @@ function _loadAppIcon(isDark) {
     } catch {  }
   }
   // 最后兜到多尺寸 ICO：再往回退一步就是 Electron 默认图（任务栏上的原子标）。
-  try {
-    const icoPath = path.join(__dirname, '..', 'build', 'app-icon.ico');
-    if (fs.existsSync(icoPath)) {
-      const img = nativeImage.createFromPath(icoPath);
-      if (!img.isEmpty()) return img;
-    }
-  } catch {  }
+  for (const name of [isDark ? 'app-icon-dark.ico' : 'app-icon.ico', 'app-icon.ico']) {
+    try {
+      const icoPath = path.join(__dirname, '..', 'build', name);
+      if (fs.existsSync(icoPath)) {
+        const img = nativeImage.createFromPath(icoPath);
+        if (!img.isEmpty()) return img;
+      }
+    } catch {  }
+  }
   return null;
 }
 
