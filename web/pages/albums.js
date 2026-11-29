@@ -504,6 +504,14 @@
     const blurEl = document.getElementById('detail-cover-blur');
     const mainEl = document.getElementById('detail-cover-main');
     const shapes = document.querySelectorAll('.detail-cover-shape');
+    const coverArea = document.getElementById('detail-cover');
+    if (coverArea) {
+      coverArea.addEventListener('contextmenu', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        App.contextMenu.showAlbum(e.clientX, e.clientY, album);
+      });
+    }
 
     if (coverUrl) {
       blurEl.style.backgroundImage = `url(${coverUrl})`;

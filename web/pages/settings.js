@@ -126,6 +126,16 @@
               ],
               onApply: function (val) { _applyMonetSource(val); },
             },
+            {
+              // 仅 Win11 22H2+ 出现：主进程 window_acrylic_support 的结果在启动时缓存到
+              // App.state.acrylicSupported，这里只读它，不再发 IPC。
+              type: 'toggle',
+              bind: 'acrylic_background',
+              label: _t('settings.acrylic.label'),
+              sub: _t('settings.acrylic.sub'),
+              visible: function () { return !!App.state.acrylicSupported; },
+              onChange: function (checked) { App.applyAcrylicBackground(checked); },
+            },
           ],
         },
         {
@@ -409,6 +419,17 @@
                 if (ae) ae.setVirtualBass(checked);
               },
             },
+            {
+              type: 'slider',
+              bind: 'vbe_amount',
+              label: _t('settings.vbeAmount.label'),
+              sub: _t('settings.vbeAmount.sub'),
+              min: 0, max: 100, step: 5, unit: '%',
+              onChange: function (v) {
+                var ae = window.__audioEngine;
+                if (ae && ae.setVbeParam) ae.setVbeParam('amount', v / 100);
+              },
+            },
           ],
         },
         {
@@ -627,6 +648,12 @@
         {
           titleKey: 'settings.group.systemIntegration',
           rows: [
+            {
+              type: 'toggle',
+              bind: 'background_tray',
+              label: _t('settings.backgroundTray.label'),
+              sub: _t('settings.backgroundTray.sub'),
+            },
             {
               type: 'toggle',
               bind: 'smtc_lyrics',
@@ -1374,6 +1401,7 @@
     }
 
     rows.forEach(function (row) {
+      if (row.visible && !row.visible()) return;
       if (STANDALONE_ROW_TYPES[row.type]) {
         flush();
         html += _renderRow(row);
@@ -1399,6 +1427,7 @@
     color_scheme: 'palette',
     color_spec: 'science',
     monet_source: 'wallpaper',
+    acrylic_background: 'blur_on',
     ui_font: 'text_fields',
     ui_jp_font: 'translate',
     circular_cover: 'album',
@@ -1436,6 +1465,7 @@
     lyrics_credit_filters: 'filter_alt',
 
     smtc_lyrics: 'subtitles',
+    background_tray: 'dock_to_bottom',
     taskbar_lyrics: 'subtitles',
     taskbar_lyrics_position: 'swap_horiz',
     taskbar_lyrics_auto_max_width: 'width',

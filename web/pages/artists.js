@@ -106,6 +106,14 @@
     _heroRaf = 0;
     var pane = document.getElementById('content-pane');
     if (!_heroImgEl || !_heroBoxEl || !pane) return;
+    // 亚克力模式下不做视差：照片的底部渐隐是挂在图片自己身上的（跟着图走），
+    // 一旦位移，盒子的下缘就会切断一块还没化开的不透明画面 → 一道硬边。
+    // 玻璃模式里照片老老实实跟着页面滚，渐隐始终落在盒子底边，接缝自然。
+    if (document.documentElement.classList.contains('acrylic-window')) {
+      if (_heroImgEl.style.transform) _heroImgEl.style.transform = '';
+      if (_heroToneEl && _heroToneEl.style.transform) _heroToneEl.style.transform = '';
+      return;
+    }
     var y = pane.scrollTop;
     var h = _heroBoxEl.offsetHeight || 0;
     // 超出 hero 自身高度就没必要再位移了（整块已经滚出视口）
@@ -563,6 +571,13 @@
 
           const url = _imageUrl(name);
           const avEl = row.querySelector('.artist-avatar');
+          if (avEl) {
+            avEl.addEventListener('contextmenu', function (e) {
+              e.preventDefault();
+              e.stopPropagation();
+              App.contextMenu.showArtist(e.clientX, e.clientY, { name: name });
+            });
+          }
           if (url && avEl) {
             const state = _avatarProbeState(name, url);
             if (state === 'ok') {
@@ -673,6 +688,14 @@
     const blurEl = document.getElementById('detail-cover-blur');
     const mainEl = document.getElementById('detail-avatar');
     const headerEl = container.querySelector('.detail-header');
+    const coverArea = document.getElementById('detail-cover');
+    if (coverArea) {
+      coverArea.addEventListener('contextmenu', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        App.contextMenu.showArtist(e.clientX, e.clientY, artist);
+      });
+    }
 
     const placeholderColor = App.utils.hashColor(artist.name);
     const initial = App.utils.initial(artist.name);
@@ -778,6 +801,20 @@
     _seedImageVersion(artist);
     var aUrl = _imageUrl(artist.name);
     var bUrl = _bannerUrl(artist.name);
+
+    headerEl.addEventListener('contextmenu', function (e) {
+      if (!headerEl.classList.contains('hero')) return;
+      if (!e.target.closest('.detail-hero-img, .detail-cover-gradient')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var heroEl = headerEl.querySelector('.detail-hero-img');
+      var shown = '';
+      if (heroEl) {
+        var m = /url\((['"]?)(.*?)\1\)/.exec(heroEl.style.backgroundImage || '');
+        if (m) shown = m[2];
+      }
+      App.contextMenu.showArtist(e.clientX, e.clientY, artist, shown || bUrl || aUrl || '');
+    });
 
     var applyArtistColor = function (imgEl) {
       if (!imgEl || !App.utils.extractDominantColor) return;
@@ -1588,6 +1625,14 @@
           '<p class="album-name">' + App.utils.esc(album.name) + '</p>' +
           '<p class="album-meta">' + (album.year || '?') + ' · ' + App.i18n.t('albums.trackCountShort', { count: album.track_count }) + '</p>' +
         '</div>';
+
+      card._albumData = {
+        album: album.name,
+        album_artist: _currentArtistName,
+        cover_track_id: album.cover_track_id,
+        year: album.year,
+        track_count: album.track_count,
+      };
 
       card.addEventListener('click', function () {
         App.navigate('albums', { album: album.name, album_artist: _currentArtistName });

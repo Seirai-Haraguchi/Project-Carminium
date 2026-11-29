@@ -72,6 +72,9 @@ class MusicPlayer extends EventEmitter {
 
     this._webAudioEnabled = false;
 
+    this._vocalControl = settings ? !!settings.get('vocal_control', false) : false;
+    this._vocalVolume = settings ? (parseInt(settings.get('vocal_volume', 100), 10) || 100) : 100;
+
     this._preloadDelayTimer = null;
     this._queueChangedDelayTimer = null;
 
@@ -86,6 +89,8 @@ class MusicPlayer extends EventEmitter {
       this.emit('audio_control', JSON.stringify({ action: 'set_crossfade_duration', ms: this._crossfadeDurationMs }));
       this.emit('audio_control', JSON.stringify({ action: 'set_output_sink', nullSink: this._exclusive }));
       this.setSpatialEnabled(this._spatialEnabled);
+      this.setVocalControl(this._vocalControl);
+      this.setVocalVolume(this._vocalVolume);
     }
   }
 
@@ -93,6 +98,24 @@ class MusicPlayer extends EventEmitter {
     this._spatialEnabled = !!enabled;
     if (this._renderer && typeof this._renderer.setSpatialEnabled === 'function') {
       this._renderer.setSpatialEnabled(this._spatialEnabled);
+    }
+  }
+
+  setVbeEnabled(enabled) {
+    if (this._renderer && typeof this._renderer.setVbeEnabled === 'function') {
+      this._renderer.setVbeEnabled(!!enabled);
+    }
+  }
+
+  setVbeParams(params) {
+    if (this._renderer && typeof this._renderer.setVbeParams === 'function') {
+      this._renderer.setVbeParams(params);
+    }
+  }
+
+  resetVbe() {
+    if (this._renderer && typeof this._renderer.resetVbe === 'function') {
+      this._renderer.resetVbe();
     }
   }
 
@@ -1035,6 +1058,19 @@ class MusicPlayer extends EventEmitter {
     this._fe_volume = level;
     this.emit('audio_control', JSON.stringify({ action: 'set_volume', level: level / 100 }));
     this.emit('volume_changed', level);
+  }
+
+  // 人声控制：真正的 DSP 在渲染侧（AudioEngine），这里只做转发 + 记住状态，
+  // 上下文重建/切歌后渲染侧重新请求设置时能拿到一致的值。
+  setVocalControl(enabled) {
+    this._vocalControl = !!enabled;
+    this.emit('audio_control', JSON.stringify({ action: 'set_vocal_control', enabled: this._vocalControl }));
+  }
+
+  setVocalVolume(level) {
+    level = Math.max(0, Math.min(100, parseInt(level, 10) || 0));
+    this._vocalVolume = level;
+    this.emit('audio_control', JSON.stringify({ action: 'set_vocal_volume', level: level / 100 }));
   }
 
 

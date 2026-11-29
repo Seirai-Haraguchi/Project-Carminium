@@ -1367,21 +1367,23 @@ body.nav-wide .nav-label {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: var(--md-surface-container);
+  /* 半透明 + 自身模糊：亚克力窗口里是玻璃上的一块玻璃，纯色底（关掉亚克力）
+     也保持同一套观感。**不要描边**——字段边界交给底色和 hover/focus 的浓度差。 */
+  background: color-mix(in srgb, var(--md-surface-container) 42%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border-radius: var(--md-sys-shape-corner-full);
   padding: 0 20px;
   margin: 0 28px 20px;
   height: 48px;
-  border: 1px solid var(--md-outline-variant);
-  transition: background var(--motion-effects-fast),
-              border-color var(--motion-effects-fast);
+  border: none;
+  transition: background var(--motion-effects-fast);
 }
 .search-bar:hover {
-  background: color-mix(in srgb, var(--md-on-surface) var(--md-sys-state-hover-state-layer-opacity), var(--md-surface-container));
+  background: color-mix(in srgb, var(--md-surface-container) 54%, transparent);
 }
 .search-bar:focus-within {
-  background: var(--md-surface-container-lowest);
-  border-color: var(--md-on-surface);
+  background: color-mix(in srgb, var(--md-surface-container-lowest) 66%, transparent);
 }
 .search-bar .material-symbols-rounded { color: var(--md-on-surface-variant); font-size: 20px; }
 .search-bar input {
@@ -7247,18 +7249,23 @@ select.cmd-text-field__input + .cmd-text-field__label {
   background-size: cover;
   background-position: center 28%;
   background-repeat: no-repeat;
+  /* 🔴 底部渐隐必须挂在这张图**自己**身上：它是「照片 → 透明」的出口，
+     亚克力模式下靠它把照片直接溶进玻璃（下面没有实色垫底）。
+     代价是遮罩跟着图走，所以视差位移在亚克力模式下要关掉（见 artists.js
+     _heroParallaxTick），否则盒子下缘会切断一块还没化开的画面。 */
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 52%, rgba(0,0,0,0.90) 72%, rgba(0,0,0,0.52) 86%, rgba(0,0,0,0.14) 95%, transparent 100%);
           mask-image: linear-gradient(to bottom, #000 0%, #000 52%, rgba(0,0,0,0.90) 72%, rgba(0,0,0,0.52) 86%, rgba(0,0,0,0.14) 95%, transparent 100%);
   /* 视差由 JS 写 transform（translate3d）——入场动画只能用 scale/filter，
      否则动画期间会盖掉行内 transform，滚动时图会「卡住一下再跳」 */
-  will-change: transform;
   animation: hero-fade-in 480ms var(--ease-standard);
 }
 @keyframes hero-fade-in {
-  from { opacity: 0; scale: 1.02; filter: blur(8px); }
-  55%  { filter: blur(2px); }
-  to   { opacity: 1; scale: 1; filter: blur(0); }
+  from { opacity: 0; scale: 1.02; }
+  to   { opacity: 1; scale: 1; }
 }
+/* 🔴 这个入场动画别加 filter: blur()：照片挂在一层 mask 里，filter 会让它
+   额外合成为一个独立层，首帧/重绘时出现过整块照片不画的状况（排查时把
+   filter 摘掉才稳定）。模糊入场换别的做法实现。 */
 /* 过渡层（不再用黑色压暗——黑会把画面本身的设计盖掉）：
    ① 底部：JS 取「画面在 hero 底边那一带」的平均色（--artist-fade-rgb），
       先从它化开，再收到内容岛背景色，所以是「画面自己的颜色 → 软件背景」；
@@ -7994,6 +8001,67 @@ select.cmd-text-field__input + .cmd-text-field__label {
   font-size: 18px !important;
   color: var(--md-primary) !important;
 }
+
+/* 正在播放「更多」菜单里的人声控制：开关行（附带分离状态）+ 整行音量滑块 */
+.context-menu-vocal-toggle {
+  cursor: pointer;
+}
+.context-menu-vocal-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.context-menu-vocal-status {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.context-menu-vocal-status:empty {
+  display: none;
+}
+/* 整行都是点击区，开关本身不接指针，避免和行点击互相抵消 */
+.context-menu-vocal-switch {
+  margin-left: auto;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+.context-menu-vocal-volume {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  cursor: default;
+}
+.context-menu-vocal-vol-head {
+  display: flex;
+  align-items: center;
+  gap: var(--md-comp-seglist-item-spacing);
+  min-width: 0;
+}
+.context-menu-vocal-vol-head .context-menu-text {
+  flex: 1;
+  min-width: 0;
+}
+.context-menu-vocal-vol-head .context-menu-value {
+  margin-left: auto;
+}
+.context-menu-vocal-slider {
+  width: 100%;
+  margin: 2px 0 4px;
+}
+.context-menu-vocal-volume.is-off {
+  opacity: 0.42;
+  pointer-events: none;
+}
+/* 音量行是拖拽区，不做整行 hover 变色 */
+.mdx .md-seglist > .context-menu-vocal-volume:hover,
+.mdx .md-seglist > .context-menu-vocal-volume:active {
+  background-color: var(--md-comp-mdx-row);
+}
 .context-submenu-item-check {
   margin-left: auto;
   flex-shrink: 0;
@@ -8630,6 +8698,39 @@ body.settings-active.np-fullscreen .title-bar-center {
   font-size: 11px;
   color: var(--md-on-surface-variant);
   font-weight: 400;
+  white-space: nowrap;
+}
+
+/* ── 标题栏「忙」指示 ────────────────────────────────────────────────
+   显示由 title-bar.is-busy 控制（web/busy.js），默认 max-width:0 不占位。
+   Loading indicator 本体（单个形状旋转 + 七种几何平滑形变）在 m3e_loading.css。 */
+.title-bar-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  max-width: 0;
+  margin-left: 0;
+  opacity: 0;
+  color: var(--md-primary);
+  -webkit-app-region: no-drag;
+  transition:
+    max-width var(--motion-medium) var(--ease-standard),
+    margin-left var(--motion-medium) var(--ease-standard),
+    opacity var(--motion-short) var(--ease-standard);
+}
+
+.title-bar.is-busy .title-bar-busy {
+  max-width: 72px;
+  margin-left: 8px;
+  opacity: 1;
+}
+
+.title-bar-busy-label {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.3px;
   white-space: nowrap;
 }
 
@@ -10201,13 +10302,12 @@ body.onboarding-active .title-bar-settings { display: none; }
   padding: 36px 28px 14px;
   border-bottom-left-radius: var(--island-radius);
   border-bottom-right-radius: var(--island-radius);
-  /* 底＝内容区底色。不透明段要完整盖住悬浮件自己的区域（底下不许透出曲目，
-     88% 那版封面和歌名从缝里漏出来，一坨很脏）；渐隐只发生在悬浮件上方的
-     留白里，前段快速跌下去 —— 比整片大渐隐轻得多，行也不会被拦腰切断 */
+  /* 底＝内容区底色，只留一层很淡的渐隐：不透明那版会在内容岛下缘压出一条实色
+     横带（亚克力窗口里直接是一块黑砖，这里本来就是玻璃，黑比透更脏）。
+     被切断的曲目交给搜索框自身的模糊，横带本身必须轻到看不出边界。 */
   background: linear-gradient(to top,
-      var(--md-surface-container-lowest) 0%,
-      var(--md-surface-container-lowest) calc(100% - 44px),
-      color-mix(in srgb, var(--md-surface-container-lowest) 50%, transparent) calc(100% - 16px),
+      color-mix(in srgb, var(--md-surface-container-lowest) 42%, transparent) 0%,
+      color-mix(in srgb, var(--md-surface-container-lowest) 26%, transparent) calc(100% - 18px),
       transparent 100%);
   pointer-events: none;
 }
@@ -10224,17 +10324,11 @@ body.onboarding-active .title-bar-settings { display: none; }
 /* 🔴 dock 里**只有**筛选指示 + 搜索框，页面标题/操作按钮不跟着沉底
    （整块页首沉底被用户否掉）。下面别加 .page-dock .page-header 之类的规则。 */
 
-/* 胶囊：渐隐层上是实色的，给一丝 elevation 让它自己浮出来 */
+/* 胶囊：底色/模糊/hover/focus 全部沿用 .search-bar 自己那套（半透明、无描边），
+   这里只补回被 dock 抹掉的 margin，并给一丝 elevation 让它从渐隐层上浮出来。 */
 .page-dock .search-bar {
   margin: 0;
-  background: var(--md-surface-container);
   box-shadow: var(--md-sys-elevation-level1);
-}
-.page-dock .search-bar:hover {
-  background: color-mix(in srgb, var(--md-on-surface) var(--md-sys-state-hover-state-layer-opacity), var(--md-surface-container));
-}
-.page-dock .search-bar:focus-within {
-  background: var(--md-surface-container-high);
 }
 
 /* 筛选指示：排在搜索框上面（原位也是这个顺序），多行时这一排自己滚 */
@@ -10277,3 +10371,225 @@ body.onboarding-active .title-bar-settings { display: none; }
 
 /* 它在流里占着自己那份高度：滚到最底时正好收在内容区下缘（最后一行停在
    渐隐层上沿），往下滚的过程中 sticky 把它顶到视口底部、压在曲目上面。 */
+
+/* ══ 亚克力模糊窗口背景（Windows 11 22H2+）══════════════════════════════
+   窗口材质由主进程申请（BrowserWindow.setBackgroundMaterial('acrylic')），DWM 把它
+   画在窗口合成面之下；网页侧要做的只有两件：让出底色、在最底层铺一层由本程序取色
+   生成的 Tinted。合成顺序＝桌面模糊 → Tinted → 各内容表面。
+   由 <html class="acrylic-window"> 一票打开，类由 web/app.js 的
+   App.applyAcrylicBackground() 维护（主进程确认支持后才挂）。
+
+   Tinted 取 --md-primary 混进 --md-surface：直接铺 --md-surface 会得到一块近乎中性
+   的灰，取色感全无；混 16% 的主色刚好把色相带进来又不至于变成一整片主题色。
+   45% 是「壁纸还看得见、文字仍然稳」的位置（实测：DWM 的 acrylic 模糊半径很大，
+   高频细节本来就没了，染色再重就只剩一块实色玻璃）。 */
+html.acrylic-window {
+  --acrylic-tint: color-mix(in srgb, var(--md-primary) 16%, var(--md-surface, #111318));
+}
+
+html.acrylic-window body {
+  background-color: color-mix(in srgb, var(--acrylic-tint) 45%, transparent);
+}
+
+html.acrylic-window .app-shell {
+  background: transparent;
+}
+
+/* 侧栏：原本就是 84% + blur(2px)，亚克力模式下再透一点，和整窗的玻璃感对齐 */
+html.acrylic-window .nav-drawer {
+  background: color-mix(in srgb, var(--md-surface-container-low) 52%, transparent);
+}
+
+/* 内容岛：留 25% 让上面的 Tinted 继续透上来，同时比侧栏略深一点，保住「岛」的层次 */
+html.acrylic-window .content-pane {
+  background: color-mix(in srgb, var(--md-surface-container-lowest) 25%, transparent);
+}
+
+/* 页首标题区不需要亚克力专用规则：`.page-top` 里的 .page-header 本来就不吸顶、
+   底色本就透明（见 `.page-top .page-header`）。之前在这个块里给它垫过一层 80%
+   实色，结果标题区变成一条横带、和内容岛之间撕出一道硬缝——别再往这儿加底色。
+
+   搜索框（页首那条 + 沉到底部那条是同一个 .search-bar）同理：半透明底 + 自身
+   模糊 + 无描边写在 .search-bar 本体上，开关亚克力都一个样。 */
+
+/* 正在播放面板：侧边形态整块让给 Tinted；全窗口形态是歌词主场地，
+   再压一层薄底把壁纸的明暗起伏按下去，避免歌词在亮处发飘。 */
+html.acrylic-window .now-playing-pane {
+  background: transparent;
+}
+html.acrylic-window .now-playing-pane.fullscreen {
+  background: color-mix(in srgb, var(--md-surface-container-lowest) 22%, transparent);
+}
+
+/* 压住面板底下的页面：全窗口视图的面板是 fixed 盖住整窗的，它下面永远是「本页的
+   导航栏 / 内容页 / 迷你播放器」，不是桌面。面板一旦半透明，透出来的就是这些残影
+   （实测：导航栏、艺人页的模糊封面、底部播放条全糊在歌词底下）。所以亚克力模式下
+   把它们收起来，让窗口底色（亚克力 + Tinted）成为唯一背景。
+   标题栏必须保留——全窗口视图里它上面挂着窗口按钮。 */
+html.acrylic-window body.np-fullscreen .nav-drawer,
+html.acrylic-window body.np-fullscreen .content-pane,
+html.acrylic-window body.np-fullscreen .mini-player {
+  visibility: hidden;
+}
+
+/* 艺人 hero：原来那两处「化到实色底」的渐变，在玻璃窗里就是一块黑砖——
+   照片下面直接压一片不透明 surface-container-lowest，和 25% 的内容岛之间
+   撕出一条硬缝。亚克力模式下改成「照片自己化掉」：
+   ① 照片的下缘渐隐本来就在 .detail-hero-img 自己的 mask 上，到底即全透明，
+      玻璃直接接手（所以这个模式关掉了 hero 视差，遮罩不能跟着图乱跑）；
+   ② .detail-cover-gradient 的线性段只保留画面自身的色晕，末端收到透明；
+   ③ ::after 那层短渐变（原本用来盖视差硬边）整块撤掉。 */
+html.acrylic-window .detail-header.hero::after {
+  background: none;
+}
+
+html.acrylic-window .detail-header.hero .detail-cover-gradient {
+  background:
+    linear-gradient(to top,
+      transparent 0%,
+      rgba(var(--artist-fade-rgb, 12, 14, 17), 0.40) 12%,
+      rgba(var(--artist-fade-rgb, 12, 14, 17), 0.26) 24%,
+      rgba(var(--artist-fade-rgb, 12, 14, 17), 0.12) 38%,
+      rgba(var(--artist-fade-rgb, 12, 14, 17), 0) 54%),
+    radial-gradient(ellipse 112% 68% at 50% 86%,
+      rgba(var(--artist-scrim-rgb, 12, 14, 17), 0.46) 0%,
+      rgba(var(--artist-scrim-rgb, 12, 14, 17), 0.18) 58%,
+      rgba(var(--artist-scrim-rgb, 12, 14, 17), 0) 86%);
+}
+
+/* 亚克力模式下全窗口视图不显示流体/封面背景组。
+   用 display:none 而不是 opacity:0：这些层是整屏合成，留着就等于每帧白重绘。 */
+.now-playing-pane.np-acrylic .np-bg-covers,
+.now-playing-pane.np-acrylic .np-bg-scrim,
+.now-playing-pane.np-acrylic .np-bg-noise,
+.now-playing-pane.np-acrylic .np-bg-mask,
+.now-playing-pane.np-acrylic .np-bg-fluid,
+.now-playing-pane.np-acrylic .np-bg-grade {
+  display: none;
+}
+
+/* 视觉设计查看器（专辑 / 艺人高清图） */
+.artwork-viewer-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 100001;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  opacity: 0;
+  transition: opacity 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+.artwork-viewer-layer.open {
+  opacity: 1;
+}
+.artwork-viewer-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 100%;
+  max-height: 100%;
+  transform: scale(0.96);
+  transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+.artwork-viewer-layer.open .artwork-viewer-frame {
+  transform: scale(1);
+}
+.artwork-viewer-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 240px;
+  min-height: 240px;
+  max-width: calc(100vw - 64px);
+  max-height: calc(100vh - 140px);
+}
+.artwork-viewer-img {
+  display: block;
+  max-width: calc(100vw - 64px);
+  max-height: calc(100vh - 140px);
+  border-radius: var(--shape-xl, 20px);
+  object-fit: contain;
+  background: var(--md-surface-container-high);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  user-select: none;
+}
+.artwork-viewer-fallback {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: min(64vh, 64vw);
+  height: min(64vh, 64vw);
+  border-radius: var(--shape-xl, 20px);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: clamp(48px, 14vw, 160px);
+  font-weight: 600;
+  user-select: none;
+}
+.artwork-viewer-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.72);
+  pointer-events: none;
+}
+.artwork-viewer-loading .material-symbols-rounded {
+  font-size: 40px;
+  animation: artwork-viewer-spin 1s linear infinite;
+}
+@keyframes artwork-viewer-spin {
+  to { transform: rotate(360deg); }
+}
+.artwork-viewer-caption {
+  max-width: min(80vw, 720px);
+  text-align: center;
+  color: #fff;
+}
+.artwork-viewer-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.artwork-viewer-sub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.72);
+  overflow-wrap: anywhere;
+}
+.artwork-viewer-close {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  transition: transform var(--motion-short) var(--ease-standard);
+}
+.artwork-viewer-close:hover {
+  background: var(--md-surface-container-highest);
+}
+.artwork-viewer-close:active {
+  transform: scale(0.94);
+}
+.artwork-viewer-close .material-symbols-rounded {
+  font-size: 22px;
+}

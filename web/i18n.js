@@ -144,6 +144,7 @@
       'title.minimize': '最小化',
       'title.maximize': '最大化/还原',
       'title.close': '关闭',
+      'title.busy': '忙',
 
       'splash.connecting': '正在连接…',
 
@@ -259,6 +260,14 @@
       'np.floating': '小窗',
       'np.collapse': '收折播放界面',
       'np.more': '更多',
+      'np.vocalControl': '人声控制',
+      'np.vocalVolume': '人声音量',
+      'np.vocal.center': '中置提取',
+      'np.vocal.loadingModel': '模型加载中…',
+      'np.vocal.separating': '人声分离中 {pct}%',
+      'np.vocal.model': '端侧模型',
+      'np.vocal.unavailable': '模型不可用 · 已回退中置提取',
+      'np.vocal.mono': '单声道素材 · 不处理',
       'np.tab.info': '音乐信息',
       'np.tab.queue': '接下来播放',
       'np.tab.lyrics': '歌词',
@@ -352,6 +361,8 @@
       'cm.editTags': '使用标签编辑器编辑元数据',
       'cm.tagEditorFailed': '标签编辑器启动失败，请检查设置中的路径',
       'cm.copyInfo': '复制信息',
+      'cm.viewAlbumArt': '查看专辑视觉设计',
+      'cm.viewArtistArt': '查看视觉设计',
       'cm.copyCover': '复制专辑封面',
       'cm.openCoverInBrowser': '用浏览器打开专辑封面',
       'cm.copyCoverSuccess': '封面已复制到剪贴板',
@@ -588,6 +599,9 @@
       'settings.monetSource.album_cover': '歌曲专辑封面',
       'settings.monetSource.system_wallpaper': '系统壁纸',
 
+      'settings.acrylic.label': '亚克力模糊窗口背景',
+      'settings.acrylic.sub': '让桌面透过磨砂的窗口背景，并叠一层当前取色的染色（Windows 11）；开启后全窗口视图不再显示流体背景',
+
       'settings.language.label': '语言',
       'settings.language.sub': '应用界面显示语言',
 
@@ -693,7 +707,9 @@
       'settings.guitarFriendly.label': '吉他友好',
       'settings.guitarFriendly.sub': '增强拨片冲击力与中高频咬合感，使电吉他声音更加清澈尖锐',
       'settings.vbe.label': '小型扬声器优化',
-      'settings.vbe.sub': '心理声学低频增强 + 鼓点瞬态整形：为小型扬声器生成低频谐波与攻击共振，模拟现代手机外放听感',
+      'settings.vbe.sub': '心理声学低频增强：为小型扬声器补出低频谐波，保留原始低频与立体声像',
+      'settings.vbeAmount.label': '虚拟低音强度',
+      'settings.vbeAmount.sub': '谐波混入量；0% 完全不动原声，越高低频感知越强',
 
       'settings.artistSeparators.label': '歌手分隔符',
       'settings.artistSeparators.sub': '每个字符均为一个分隔符；同时自动识别 feat. / ft. / vs. / with',
@@ -715,6 +731,8 @@
       'settings.radicalTransitions.label': '激进 DJ 过渡',
       'settings.radicalTransitions.sub': '延长交叉淡化并强化节拍匹配，让下一曲像 DJ 混音一样无缝接入。会自动开启智能混音',
 
+      'settings.backgroundTray.label': '关闭窗口后在后台运行',
+      'settings.backgroundTray.sub': '点关闭时收进系统托盘而不退出，音乐继续播放；单击托盘图标回到窗口，右键打开菜单',
       'settings.smtcLyrics.label': '控制中心歌词',
       'settings.smtcLyrics.sub': '在 Windows 媒体控制中心（SMTC）的歌名位置显示当前歌词行，歌手位置显示「歌名 - 歌手」',
       'settings.thumbar.label': '任务栏缩略图控制按钮',
@@ -1095,6 +1113,7 @@
       'title.minimize': '最小化',
       'title.maximize': '最大化/還原',
       'title.close': '關閉',
+      'title.busy': '忙碌',
 
       'splash.connecting': '正在連線…',
 
@@ -1210,6 +1229,14 @@
       'np.floating': '小窗',
       'np.collapse': '收折播放介面',
       'np.more': '更多',
+      'np.vocalControl': '人聲控制',
+      'np.vocalVolume': '人聲音量',
+      'np.vocal.center': '中置提取',
+      'np.vocal.loadingModel': '模型載入中…',
+      'np.vocal.separating': '人聲分離中 {pct}%',
+      'np.vocal.model': '端側模型',
+      'np.vocal.unavailable': '模型不可用 · 已回退中置提取',
+      'np.vocal.mono': '單聲道素材 · 不處理',
       'np.tab.info': '音樂資訊',
       'np.tab.queue': '接下來播放',
       'np.tab.lyrics': '歌詞',
@@ -1303,6 +1330,8 @@
       'cm.editTags': '使用標籤編輯器編輯元資料',
       'cm.tagEditorFailed': '標籤編輯器啟動失敗，請檢查設定中的路徑',
       'cm.copyInfo': '複製資訊',
+      'cm.viewAlbumArt': '檢視專輯視覺設計',
+      'cm.viewArtistArt': '檢視視覺設計',
       'cm.copyCover': '複製專輯封面',
       'cm.openCoverInBrowser': '用瀏覽器開啟專輯封面',
       'cm.copyCoverSuccess': '封面已複製到剪貼簿',
@@ -1548,6 +1577,9 @@
       'settings.monetSource.album_cover': '歌曲專輯封面',
       'settings.monetSource.system_wallpaper': '系統桌布',
 
+      'settings.acrylic.label': '壓克力模糊視窗背景',
+      'settings.acrylic.sub': '讓桌面透過霧面的視窗背景，並疊一層目前取色的染色（Windows 11）；開啟後全視窗檢視不再顯示流體背景',
+
       'settings.language.label': '語言',
       'settings.language.sub': '應用介面顯示語言',
 
@@ -1643,7 +1675,9 @@
       'settings.guitarFriendly.label': '吉他友善',
       'settings.guitarFriendly.sub': '增強撥片衝擊力與中高頻咬合感，使電吉他聲音更加清澈尖銳',
       'settings.vbe.label': '小型揚聲器最佳化',
-      'settings.vbe.sub': '心理聲學低頻增強 + 鼓點瞬態整形：為小型揚聲器生成低頻諧波與攻擊共振，模擬現代手機外放聽感',
+      'settings.vbe.sub': '心理聲學低頻增強：為小型揚聲器補出低頻諧波，保留原始低頻與立體聲像',
+      'settings.vbeAmount.label': '虛擬低音強度',
+      'settings.vbeAmount.sub': '諧波混入量；0% 完全不動原聲，越高低頻感知越強',
 
       'settings.artistSeparators.label': '歌手分隔符',
       'settings.artistSeparators.sub': '每個字元均為一個分隔符；同時自動辨識 feat. / ft. / vs. / with',
@@ -1665,6 +1699,8 @@
       'settings.radicalTransitions.label': '激進 DJ 過渡',
       'settings.radicalTransitions.sub': '延長交叉淡化並強化節拍匹配，讓下一曲像 DJ 混音一樣無縫接入。會自動開啟智慧混音',
 
+      'settings.backgroundTray.label': '關閉視窗後在背景執行',
+      'settings.backgroundTray.sub': '按關閉時收進系統托盤而不結束，音樂繼續播放；單擊托盤圖示回到視窗，右鍵開啟選單',
       'settings.smtcLyrics.label': '控制中心歌詞',
       'settings.smtcLyrics.sub': '在 Windows 媒體控制中心（SMTC）的歌名位置顯示目前歌詞行，歌手位置顯示「歌名 - 歌手」',
       'settings.thumbar.label': '工作列縮圖控制按鈕',
@@ -2045,6 +2081,7 @@
       'title.minimize': '最小化',
       'title.maximize': '最大化/元に戻す',
       'title.close': '閉じる',
+      'title.busy': '処理中',
 
       'splash.connecting': '接続中…',
 
@@ -2160,6 +2197,14 @@
       'np.floating': 'ミニウィンドウ',
       'np.collapse': '再生画面を折りたたむ',
       'np.more': 'その他',
+      'np.vocalControl': 'ボーカルコントロール',
+      'np.vocalVolume': 'ボーカル音量',
+      'np.vocal.center': 'センター抽出',
+      'np.vocal.loadingModel': 'モデルを読み込み中…',
+      'np.vocal.separating': 'ボーカル分離中 {pct}%',
+      'np.vocal.model': 'オンデバイスモデル',
+      'np.vocal.unavailable': 'モデル利用不可 · センター抽出に切替',
+      'np.vocal.mono': 'モノラル音源 · 処理なし',
       'np.tab.info': '音楽情報',
       'np.tab.queue': '次に再生',
       'np.tab.lyrics': '歌詞',
@@ -2253,6 +2298,8 @@
       'cm.editTags': 'タグエディタでメタデータを編集',
       'cm.tagEditorFailed': 'タグエディタの起動に失敗しました。設定のパスを確認してください',
       'cm.copyInfo': '情報をコピー',
+      'cm.viewAlbumArt': 'アルバムのビジュアルデザインを見る',
+      'cm.viewArtistArt': 'ビジュアルデザインを見る',
       'cm.copyCover': 'アルバムカバーをコピー',
       'cm.openCoverInBrowser': 'ブラウザでアルバムカバーを開く',
       'cm.copyCoverSuccess': 'カバーをクリップボードにコピーしました',
@@ -2498,6 +2545,9 @@
       'settings.monetSource.album_cover': 'アルバムカバー',
       'settings.monetSource.system_wallpaper': 'システム壁紙',
 
+      'settings.acrylic.label': 'アクリルぼかしウィンドウ背景',
+      'settings.acrylic.sub': 'デスクトップがぼかしたウィンドウ背景から透け、現在の配色のティントが重なります（Windows 11）。オンにすると全画面ビューでは流体背景を表示しません',
+
       'settings.language.label': '言語',
       'settings.language.sub': 'アプリインターフェースの表示言語',
 
@@ -2593,7 +2643,9 @@
       'settings.guitarFriendly.label': 'ギターフレンドリー',
       'settings.guitarFriendly.sub': 'ピックのアタック感と中高域のかみ合いを強化、エレキギターをより鋭くクリアに',
       'settings.vbe.label': '小型スピーカー最適化',
-      'settings.vbe.sub': '心理音響的低周波強化 + ドラムトランジェント整形：小型スピーカー向けに低域高調波とアタック共鳴を生成し、現代スマホ外放音質を再現',
+      'settings.vbe.sub': '心理音響的低域強化：小型スピーカー向けに低域倍音を付加し、原音の低域とステレオ感を保ちます',
+      'settings.vbeAmount.label': 'バーチャルベース強度',
+      'settings.vbeAmount.sub': '倍音のミックス量。0% は原音を一切変えず、上げるほど低域の知覚が強くなります',
 
       'settings.artistSeparators.label': 'アーティスト区切り文字',
       'settings.artistSeparators.sub': '各文字が区切り文字として機能。feat. / ft. / vs. / with も自動認識',
@@ -2615,6 +2667,8 @@
       'settings.radicalTransitions.label': 'ラディカル DJ トランジション',
       'settings.radicalTransitions.sub': 'クロスフェードを長くし、ビートマッチを強化して DJ のように次の曲へシームレスに移行します。スマートミックスを自動で有効化',
 
+      'settings.backgroundTray.label': '閉じてもバックグラウンドで再生',
+      'settings.backgroundTray.sub': '閉じるボタンでトレイに格納し、再生を継続します。トレイアイコンをクリックすると再表示、右クリックでメニュー',
       'settings.smtcLyrics.label': 'コントロールセンターの歌詞',
       'settings.smtcLyrics.sub': 'Windows メディアコントロールセンター（SMTC）の曲名位置に現在の歌詞行を表示',
       'settings.thumbar.label': 'タスクバーのサムネイル操作ボタン',
@@ -2995,6 +3049,7 @@
       'title.minimize': 'Minimize',
       'title.maximize': 'Maximize/Restore',
       'title.close': 'Close',
+      'title.busy': 'Busy',
 
       'splash.connecting': 'Connecting…',
 
@@ -3110,6 +3165,14 @@
       'np.floating': 'Mini Window',
       'np.collapse': 'Collapse Now Playing',
       'np.more': 'More',
+      'np.vocalControl': 'Vocal Control',
+      'np.vocalVolume': 'Vocal Volume',
+      'np.vocal.center': 'Center extraction',
+      'np.vocal.loadingModel': 'Loading model…',
+      'np.vocal.separating': 'Separating vocals {pct}%',
+      'np.vocal.model': 'On-device model',
+      'np.vocal.unavailable': 'Model unavailable · using center extraction',
+      'np.vocal.mono': 'Mono source · no processing',
       'np.tab.info': 'Track Info',
       'np.tab.queue': 'Up Next',
       'np.tab.lyrics': 'Lyrics',
@@ -3203,6 +3266,8 @@
       'cm.editTags': 'Edit metadata in tag editor',
       'cm.tagEditorFailed': 'Failed to launch tag editor. Check the path in Settings',
       'cm.copyInfo': 'Copy Info',
+      'cm.viewAlbumArt': 'View Album Visual Design',
+      'cm.viewArtistArt': 'View Visual Design',
       'cm.copyCover': 'Copy Album Cover',
       'cm.openCoverInBrowser': 'Open Album Cover in Browser',
       'cm.copyCoverSuccess': 'Cover copied to clipboard',
@@ -3448,6 +3513,9 @@
       'settings.monetSource.album_cover': 'Album Cover',
       'settings.monetSource.system_wallpaper': 'System Wallpaper',
 
+      'settings.acrylic.label': 'Acrylic window background',
+      'settings.acrylic.sub': 'Let the desktop show through a frosted window backdrop with a tint from the current palette (Windows 11). The full view stops showing the fluid background while this is on',
+
       'settings.language.label': 'Language',
       'settings.language.sub': 'Application interface display language',
 
@@ -3543,7 +3611,9 @@
       'settings.guitarFriendly.label': 'Guitar Friendly',
       'settings.guitarFriendly.sub': 'Enhance pick attack and mid-high cohesion for sharper, cleaner electric guitar',
       'settings.vbe.label': 'Small Speaker Optimization',
-      'settings.vbe.sub': 'Psychoacoustic bass enhancement + drum transient shaping: generates low-frequency harmonics and attack resonance for small speakers, simulating modern smartphone playback',
+      'settings.vbe.sub': 'Psychoacoustic bass enhancement: adds bass harmonics for small speakers while preserving the original low end and stereo image',
+      'settings.vbeAmount.label': 'Virtual bass amount',
+      'settings.vbeAmount.sub': 'Harmonic mix level; 0% leaves the original untouched, higher values add more perceived low end',
 
       'settings.artistSeparators.label': 'Artist Separators',
       'settings.artistSeparators.sub': 'Each character is a separator. Also auto-detects feat. / ft. / vs. / with',
@@ -3565,6 +3635,8 @@
       'settings.radicalTransitions.label': 'Radical DJ Transitions',
       'settings.radicalTransitions.sub': 'Use longer crossfades and stronger beat matching to blend into the next track like a DJ. Automatically enables Smart Mix',
 
+      'settings.backgroundTray.label': 'Keep running after closing the window',
+      'settings.backgroundTray.sub': 'Closing the window folds it into the system tray and keeps playing. Click the tray icon to reopen, right-click for the menu.',
       'settings.smtcLyrics.label': 'Control Center Lyrics',
       'settings.smtcLyrics.sub': 'Display current lyrics line in the Windows Media Control (SMTC) title position',
       'settings.thumbar.label': 'Taskbar thumbnail controls',
@@ -3945,6 +4017,7 @@
       'title.minimize': 'Свернуть',
       'title.maximize': 'Развернуть/Восстановить',
       'title.close': 'Закрыть',
+      'title.busy': 'Занято',
 
       'splash.connecting': 'Подключение…',
 
@@ -4060,6 +4133,14 @@
       'np.floating': 'Мини-окно',
       'np.collapse': 'Свернуть панель воспроизведения',
       'np.more': 'Ещё',
+      'np.vocalControl': 'Управление вокалом',
+      'np.vocalVolume': 'Громкость вокала',
+      'np.vocal.center': 'Выделение центра',
+      'np.vocal.loadingModel': 'Загрузка модели…',
+      'np.vocal.separating': 'Разделение вокала {pct}%',
+      'np.vocal.model': 'Локальная модель',
+      'np.vocal.unavailable': 'Модель недоступна · выделение центра',
+      'np.vocal.mono': 'Монофонический источник · без обработки',
       'np.tab.info': 'Информация о треке',
       'np.tab.queue': 'Далее в очереди',
       'np.tab.lyrics': 'Текст песни',
@@ -4153,6 +4234,8 @@
       'cm.editTags': 'Редактировать метаданные в редакторе тегов',
       'cm.tagEditorFailed': 'Не удалось запустить редактор тегов. Проверьте путь в настройках',
       'cm.copyInfo': 'Копировать информацию',
+      'cm.viewAlbumArt': 'Посмотреть оформление альбома',
+      'cm.viewArtistArt': 'Посмотреть оформление',
       'cm.copyCover': 'Копировать обложку альбома',
       'cm.openCoverInBrowser': 'Открыть обложку в браузере',
       'cm.copyCoverSuccess': 'Обложка скопирована в буфер обмена',
@@ -4398,6 +4481,9 @@
       'settings.monetSource.album_cover': 'Обложка альбома',
       'settings.monetSource.system_wallpaper': 'Системные обои',
 
+      'settings.acrylic.label': 'Акриловый фон окна',
+      'settings.acrylic.sub': 'Рабочий стол просвечивает сквозь матовый фон окна с оттенком текущей палитры (Windows 11). В полноэкранном виде жидкостный фон не показывается',
+
       'settings.language.label': 'Язык',
       'settings.language.sub': 'Язык отображения интерфейса приложения',
 
@@ -4493,7 +4579,9 @@
       'settings.guitarFriendly.label': 'Гитарный режим',
       'settings.guitarFriendly.sub': 'Усилить атаку медиатора и сцепление средне-высоких частот для более резкого звука электрогитары',
       'settings.vbe.label': 'Оптимизация малых динамиков',
-      'settings.vbe.sub': 'Психоакустическое усиление баса + формирование переходных процессов барабана: генерация гармоник низких частот и резонанса атаки для небольших динамиков',
+      'settings.vbe.sub': 'Психоакустическое усиление баса: добавляет гармоники низких частот для малых динамиков, сохраняя исходный низ и стереообраз',
+      'settings.vbeAmount.label': 'Уровень виртуального баса',
+      'settings.vbeAmount.sub': 'Уровень примеси гармоник; 0% — без изменений, выше — сильнее ощущение низких частот',
 
       'settings.artistSeparators.label': 'Разделители исполнителей',
       'settings.artistSeparators.sub': 'Каждый символ является разделителем. Также распознаёт feat. / ft. / vs. / with',
@@ -4515,6 +4603,8 @@
       'settings.radicalTransitions.label': 'Радикальные DJ-переходы',
       'settings.radicalTransitions.sub': 'Увеличивает кроссфейд и усиливает синхронизацию битов для бесшовного DJ-перехода. Автоматически включает умный микс',
 
+      'settings.backgroundTray.label': 'Работать в фоне после закрытия окна',
+      'settings.backgroundTray.sub': 'Окно сворачивается в системный трей, воспроизведение продолжается. Щелчок по значку открывает окно, правый щелчок — меню.',
       'settings.smtcLyrics.label': 'Текст в Центре управления',
       'settings.smtcLyrics.sub': 'Отображать текущую строку текста в Windows Media Control (SMTC)',
       'settings.thumbar.label': 'Кнопки на эскизе панели задач',

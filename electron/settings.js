@@ -9,6 +9,8 @@ const DEFAULTS = {
   shuffle: false,
   repeat: 'off',
   theme: 'system',
+  // Windows 11 22H2+：DWM acrylic 材质 + 取色 Tinted（web/style.css 的 html.acrylic-window）
+  acrylic_background: false,
   music_folders: [],
   playback_state: {},
   audio_output_device: '',
@@ -37,6 +39,9 @@ const DEFAULTS = {
   smtc_lyrics: false,
 
   taskbar_thumb_controls: true,
+  // 关闭主窗口＝收进系统托盘继续播放（后台常驻）。托盘菜单由 electron/tray.js 自绘。
+  background_tray: true,
+  tray_hint_shown: false,
   track_notify: true,
   taskbar_lyrics: false,
   taskbar_lyrics_position: 'auto',
@@ -73,6 +78,9 @@ const DEFAULTS = {
   vocal_enhance: false,
   guitar_friendly: false,
   hearing_protection: false,
+  // 人声控制：关闭时播放原音轨；开启后分离人声并单独调音量
+  vocal_control: false,
+  vocal_volume: 100,
 
   volume_normalization: false,
   volume_normalization_target: '-14',
@@ -91,16 +99,16 @@ const DEFAULTS = {
   spatial_tail: 60,
 
   vbe_enabled: false,
-  vbe_cutoff: 90,
-  vbe_harm: 0.35,
-  vbe_sub: 0.15,
-  vbe_body: 0.18,
-  vbe_reson: 0.25,
-  vbe_dry: 1.0,
-  vbe_a2: 0.15,
-  vbe_a3: 0.85,
-  vbe_trans_drive: 2.0,
-  vbe_reson_freq: 2200,
+  vbe_amount: 52,
+  vbe_cutoff: 120,
+  vbe_harm_low: 120,
+  vbe_harm_high: 400,
+  vbe_attack: 8,
+  vbe_release: 120,
+  vbe_min_gain: 0.08,
+  vbe_oversample: 2,
+  vbe_adaptive: true,
+  vbe_drive: 2.2,
   // Background scans and remote refreshes can be expensive, so opt in.
   library_auto_refresh: false,
   library_auto_watch: true,

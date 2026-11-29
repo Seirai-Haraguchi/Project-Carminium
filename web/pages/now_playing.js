@@ -240,6 +240,9 @@ let _lyricLineEls = null;
   let lyricsCreditFilters = '';
   // 正在播放页背景模式：'cover' = 专辑图混色模糊，'solid' = 纯色（与其他页面一致）
   let npBackgroundMode = 'cover';
+  // 亚克力窗口背景：开启时全窗口视图无论如何都不显示流体/封面背景组，
+  // 背景交给「桌面模糊 + 取色 Tinted」（html.acrylic-window）
+  let acrylicBackground = false;
 
 
   let _npDefaultView = 'side';
@@ -414,13 +417,15 @@ let _lyricLineEls = null;
       return;
     }
 
-    if (window.__appFrozen) {
+    if (pane.classList.contains('video-active')) {
       _beatRafId = requestAnimationFrame(_beatLoopTick);
       return;
     }
 
-    if (pane.classList.contains('video-active')) {
-      _beatRafId = requestAnimationFrame(_beatLoopTick);
+    // 亚克力模式：背景组不参与合成，律动没有可写的对象，整个循环直接停。
+    // 关掉开关时 _applyAcrylicBackgroundClass 会重新启动它。
+    if (pane.classList.contains('np-acrylic')) {
+      _stopBeatLoop();
       return;
     }
 
@@ -509,6 +514,8 @@ let _lyricLineEls = null;
         _miniLyricsEnabled = s.mini_player_lyrics !== false;
         npBackgroundMode = s.np_background_mode === 'solid' ? 'solid' : 'cover';
         _applyBackgroundModeClass();
+        acrylicBackground = !!s.acrylic_background;
+        _applyAcrylicBackgroundClass();
         _applyLyricsLayout();
         _applyCircularCoverClass();
         _applyWaveProgressClass();
@@ -559,8 +566,10 @@ let _lyricLineEls = null;
       var pane = document.getElementById('now-playing-pane');
       if (!pane || !pane.classList.contains('fullscreen')) return;
       // 视频背景期间不画流体（画了也被 CSS 隐藏，白烧 CPU；视频解码本来就吃资源）
+      // 亚克力模式同理：整组背景层已 display:none
       if (!_fluidHostEl || !_fluidHostEl.isConnected) _fluidHostEl = pane.querySelector('.np-bg');
-      if (!(_fluidHostEl && _fluidHostEl.classList.contains('video-active'))) {
+      if (!pane.classList.contains('np-acrylic') &&
+          !(_fluidHostEl && _fluidHostEl.classList.contains('video-active'))) {
         _drawFluid(performance.now(), _beatPulse);
       }
       _fluidRafId = requestAnimationFrame(loop);
@@ -1513,7 +1522,7 @@ let _lyricLineEls = null;
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // 页面不可见时没有帧，Web Animations 的 finished 不会 resolve，
     // 曲目信息就会一直停在旧的那首。后台直接落内容，不做飞入动画。
-    var canAnimate = !document.hidden && !window.__appFrozen;
+    var canAnimate = !document.hidden;
     if (isNewTrack && !mystery && !reduced && canAnimate) {
       _playTrackFly(track);
     } else {
@@ -1796,7 +1805,7 @@ let _lyricLineEls = null;
     const useJpDistinct = lyricFontSettings.lyrics_jp_use_distinct !== false;
     const jpFont = lyricFontSettings.lyrics_jp_font || "";
     const baseFont = lyricFontSettings.lyrics_font || "";
-    // 单行宽度上限（em）：超了就按空格折行，见 _appendLineBody
+    // 单行宽度上限（em）：CJK 行超了就按空格折行，见 _appendLineBody
     var lyricMaxEm = _lyricMaxEm();
 
     if (hasJapanese && useJpDistinct) {
@@ -2049,15 +2058,43 @@ let _lyricLineEls = null;
     }
   }
 
-  // ─── 长句按空格折行 ─────────────────────────────────────────────────────
+  // ─── 长句按空格折行（仅 CJK） ───────────────────────────────────────────
   // 歌词面板宽度固定，一行塞太多字会顶到边、剩下的被 CSS 在任意字间断开。
-  // 歌词原文本身就用空格分句，所以超过行宽上限时直接"空格→换行"，
+  // CJK 歌词本身用空格分句且没有词界，所以超过行宽上限时"空格→换行"，
   // 翻译/音译按同样的行数跟着拆开，保证每一句下面是自己那半句。
+  // 英文等拉丁文本走浏览器默认的按词换行，不做这套重排。
   const LYRIC_LINE_FILL = 0.8;       // 行宽上限 = 内容宽度 × 0.8
   const LYRIC_WIDTH_FALLBACK = 400;  // 面板未布局（display:none）时的兜底内容宽度
   const LYRIC_EM_SPACE = 0.28;
   const LYRIC_EM_HALF = 0.55;
   const LYRIC_ONE_PER_LINE_MAX = 3;  // 分句数 ≤ 3 时每句独占一行
+
+  // 智能折行只服务 CJK：中日韩歌词没有词界，句子内部常带全角/半角空格，
+  // 按空格分句再均衡分组才比浏览器"任意字间断开"好看。
+  // 拉丁文本（英文等）本身就有正常词界，交回浏览器默认换行即可，
+  // 硬拆反而会破坏连字符、不可断空格等细节。
+  const CJK_RANGE_SRC = '\\u3040-\\u30FF\\u31F0-\\u31FF\\u3400-\\u4DBF\\u4E00-\\u9FFF' +
+    '\\uF900-\\uFAFF\\uAC00-\\uD7A3';
+  const CJK_TEST_RE = new RegExp('[' + CJK_RANGE_SRC + ']');
+  const CJK_ALL_RE = new RegExp('[' + CJK_RANGE_SRC + ']', 'g');
+  const CJK_MIN_RATIO = 0.2;  // CJK 字占可见字符的比例下限，低于此按西文处理
+
+  function _isCJKText(text) {
+    var s = String(text == null ? '' : text);
+    if (!CJK_TEST_RE.test(s)) return false;
+    var hits = s.match(CJK_ALL_RE);
+    if (!hits) return false;
+    var visible = s.replace(/\s+/g, '').length;
+    return hits.length >= Math.max(1, visible * CJK_MIN_RATIO);
+  }
+
+  function _lineText(line) {
+    if (line.text) return line.text;
+    if (!line.words || !line.words.length) return '';
+    var out = '';
+    for (var i = 0; i < line.words.length; i++) out += line.words[i].text || '';
+    return out;
+  }
 
   function _lyricContentWidth() {
     if (!els.lyrics) return 0;
@@ -2286,15 +2323,20 @@ let _lyricLineEls = null;
     var ems = [];
     var i;
 
-    if (words) {
-      runs = _wordRuns(words);
-      for (i = 0; i < runs.length; i++) ems.push(runs[i].em);
-    } else {
-      phrases = _splitPhraseText(line.text);
-      for (i = 0; i < phrases.length; i++) ems.push(_textEm(phrases[i]));
-    }
+    // 只有 CJK 行做"按句折行"；英文等拉丁行直接走默认的按词换行
+    var smartWrap = _isCJKText(_lineText(line));
 
-    var counts = _planLineBreaks(ems, maxEm);
+    var counts = null;
+    if (smartWrap) {
+      if (words) {
+        runs = _wordRuns(words);
+        for (i = 0; i < runs.length; i++) ems.push(runs[i].em);
+      } else {
+        phrases = _splitPhraseText(line.text);
+        for (i = 0; i < phrases.length; i++) ems.push(_textEm(phrases[i]));
+      }
+      counts = _planLineBreaks(ems, maxEm);
+    }
     var groups = [];
     if (!counts) {
       groups.push(words ? { words: words } : { text: line.text });
@@ -2581,7 +2623,6 @@ let _lyricLineEls = null;
     var tick = function () {
       _wordRafId = 0;
       if (!_wordAnimLines.length) return;
-      if (window.__appFrozen) { _wordRafId = requestAnimationFrame(tick); return; }
       if (App.state.playbackState === 'playing') {
         var pos = _beatGetPrecisePosition() - lyricsTimeOffset;
         for (var i = 0; i < _wordAnimLines.length; i++) {
@@ -2999,6 +3040,27 @@ let _lyricLineEls = null;
     var pane = document.querySelector('.now-playing-pane');
     if (!pane) return;
     pane.classList.toggle('np-bg-solid', npBackgroundMode === 'solid');
+  }
+
+  // 亚克力模式：背景组整块由 CSS 退场（.np-acrylic），律动/流体循环就没有作用对象了。
+  // 反过来关掉开关时，如果还在全窗口视图里就把它们重新拉起来。
+  np.setAcrylicBackground = function (on) {
+    var next = !!on;
+    if (next === acrylicBackground) return;
+    acrylicBackground = next;
+    _applyAcrylicBackgroundClass();
+  };
+
+  function _applyAcrylicBackgroundClass() {
+    var pane = document.querySelector('.now-playing-pane');
+    if (!pane) return;
+    pane.classList.toggle('np-acrylic', acrylicBackground);
+    if (acrylicBackground) {
+      _stopBeatLoop();
+    } else if (pane.classList.contains('fullscreen')) {
+      _startBeatLoop();
+      _startFluidLoop();
+    }
   }
 
   function _applyWaveProgressClass() {

@@ -5,6 +5,59 @@
 
   const _handlers = {};
 
+  // IPC 慢调用检测：所有 App.backend.* 都经这里。主进程卡住时 invoke 会迟迟不 resolve，
+  // 超过阈值就通知 busy.js 亮「忙」，返回/ reject 后再收起（由 busy.js 做迟滞）。
+  // 文件选择对话框要等用户操作，不是程序忙，排除掉。
+  const BUSY_IPC_MS = 400;
+  const IPC_BUSY_IGNORE = new Set([
+    'open_folder_dialog', 'pick_cache_folder', 'pick_artist_image', 'pick_tag_editor_path',
+    'renderer_ready',
+  ]);
+
+  function _busySignal(method, on, pending) {
+    if (!window.__bridge || !window.__bridge.dispatch) return;
+    window.__bridge.dispatch('app:busy-ipc', { method: method, on: on, pending: !!pending });
+  }
+
+  function _busyPending(value) {
+    if (!value) return false;
+    if (typeof value === 'object') return !!value.pending;
+    if (typeof value === 'string') {
+      try { return !!JSON.parse(value).pending; } catch (e) { return false; }
+    }
+    return false;
+  }
+
+  function invoke(method) {
+    const api = window.__electronAPI;
+    if (!api || typeof api.invoke !== 'function') return Promise.resolve(undefined);
+    if (IPC_BUSY_IGNORE.has(method)) return api.invoke(method, ...Array.prototype.slice.call(arguments, 1));
+
+    let timer = 0;
+    timer = setTimeout(function () {
+      timer = 0;
+      _busySignal(method, true);
+    }, BUSY_IPC_MS);
+
+    const settle = function (value) {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      _busySignal(method, false, _busyPending(value));
+    };
+
+    let promise;
+    try {
+      promise = api.invoke(method, ...Array.prototype.slice.call(arguments, 1));
+    } catch (e) {
+      settle();
+      throw e;
+    }
+    if (!promise || typeof promise.then !== 'function') { settle(); return promise; }
+    return promise.then(
+      function (value) { settle(value); return value; },
+      function (error) { settle(); throw error; }
+    );
+  }
+
   window.__bridge = {
     on: function (event, cb) {
       if (!_handlers[event]) _handlers[event] = [];
@@ -81,7 +134,7 @@
           if (typeof method !== 'string') return undefined;
           return function () {
             const args = Array.prototype.slice.call(arguments);
-            return window.__electronAPI.invoke(method, ...args);
+            return invoke(method, ...args);
           };
         }
       })
@@ -91,15 +144,12 @@
       window.__bridge.dispatch(event, payload);
     });
 
-    window.__appFrozen = false;
+    // 前台/后台不再做「冻结」：托盘常驻之后窗口隐藏是常态，一旦冻结，进度、歌词、
+    // 逐字高亮、曲目信息会停在挂起那一刻，回到前台再对齐也容易漏项（显示成旧数据）。
+    // 现在只保留「回到前台对齐一次」这一件事；隐藏窗口本来就没有帧，
+    // 各处的 document.hidden 判断已经覆盖了真正需要省掉绘制的场景。
     window.__bridge.on('app:visibility', function (state) {
-      window.__appFrozen = state === 'background';
-      if (window.__appFrozen) {
-        if (window.MemoryManager && window.MemoryManager.emergencyCleanup) {
-          window.MemoryManager.emergencyCleanup();
-        }
-        return;
-      }
+      if (state === 'background') return;
       _onAppForeground();
     });
 
@@ -300,7 +350,7 @@
     for (const [action, method] of Object.entries(actionMap)) {
       try {
         navigator.mediaSession.setActionHandler(action, function () {
-          window.__electronAPI.invoke(method);
+          invoke(method);
         });
       } catch (e) {  }
     }
@@ -308,7 +358,7 @@
     try {
       navigator.mediaSession.setActionHandler('seekto', function (details) {
         if (details && details.seekTime !== undefined && details.seekTime !== null) {
-          window.__electronAPI.invoke('seek', Math.round(details.seekTime * 1000));
+          invoke('seek', Math.round(details.seekTime * 1000));
         }
       });
     } catch (e) {  }
@@ -316,20 +366,20 @@
     try {
       navigator.mediaSession.setActionHandler('seekbackward', function (details) {
         var offset = ((details && details.seekOffset) || 10) * 1000;
-        window.__electronAPI.invoke('seek', Math.max(0, _currentPositionMs - offset));
+        invoke('seek', Math.max(0, _currentPositionMs - offset));
       });
     } catch (e) {  }
 
     try {
       navigator.mediaSession.setActionHandler('seekforward', function (details) {
         var offset = ((details && details.seekOffset) || 10) * 1000;
-        window.__electronAPI.invoke('seek', Math.min(_currentDurationMs, _currentPositionMs + offset));
+        invoke('seek', Math.min(_currentDurationMs, _currentPositionMs + offset));
       });
     } catch (e) {  }
 
     try {
       navigator.mediaSession.setActionHandler('stop', function () {
-        window.__electronAPI.invoke('pause');
+        invoke('pause');
       });
     } catch (e) {  }
 

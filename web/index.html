@@ -7,6 +7,7 @@
   <meta name="description" content="Carminium — 本地音乐播放器">
 
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="m3e_loading.css">
 </head>
 <body>
   <div class="app-root" id="app-root">
@@ -20,6 +21,12 @@
         <div class="title-bar-title-wrap">
           <span class="title-bar-title">Project Carminium</span>
           <span class="title-bar-version" id="title-bar-version"></span>
+        </div>
+        <div class="title-bar-busy" id="title-bar-busy" aria-hidden="true">
+          <span class="m3-loading" aria-hidden="true">
+            <svg viewBox="-13 -13 26 26" focusable="false"><g><path class="m3-loading-shape"></path></g></svg>
+          </span>
+          <span class="title-bar-busy-label" data-i18n="title.busy">忙</span>
         </div>
       </div>
       <div class="title-bar-center" id="title-bar-gamepad-hints" style="display:none;"></div>
@@ -472,6 +479,8 @@
 
   <script src="titlebar.js"></script>
 
+  <script src="busy.js"></script>
+
   <script src="i18n.js"></script>
 
   <script src="marquee.js"></script>
@@ -480,6 +489,7 @@
   <script src="color/color_spec.js"></script>
 
   <script src="pages/utils.js"></script>
+  <script src="pages/artwork_viewer.js"></script>
 
   <script src="pages/az_index.js"></script>
   <script src="pages/card_color.js"></script>
@@ -502,6 +512,7 @@
   <script src="audio_buffer_cache.js"></script>
   <script src="cover_cache.js"></script>
     <script src="time_stretch.js"></script>
+    <script src="vocal_separator.js"></script>
     <script src="audio_engine.js"></script>
 
   <script src="automix_planner.js"></script>

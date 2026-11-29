@@ -1,7 +1,7 @@
 'use strict';
 
 const { EventEmitter } = require('events');
-const { ipcMain, dialog, app, shell, BrowserWindow, net, nativeImage } = require('electron');
+const { ipcMain, dialog, app, shell, BrowserWindow, net, nativeImage, nativeTheme } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -42,6 +42,7 @@ try {
 
 const { LibraryWorkerHost } = require('./library_worker_host');
 const { LibraryUpdateWorkerHost } = require('./library_update_worker_host');
+const WindowMaterial = require('./window_material');
 
 const _syncingServers = new Set();
 const _syncingWebDAVServers = new Set();
@@ -449,8 +450,56 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     });
   }
 
+  // 主进程 event loop 卡顿兜底：有些重活（同步数据库聚合、文件遍历、缩略图批处理）
+  // 不是渲染侧发起的 invoke，也不会发进度事件；只有主进程自己能观察到心跳被拖长。
+  // 模态对话框会故意把 event loop 停住等用户操作，由 suspend/resume 主动排除。
+  _startBusyMonitor() {
+    if (this._busyMonitorTimer) return;
+    this._busyLagLast = Date.now();
+    this._busyLagOn = false;
+    this._busyLagSince = 0;
+    this._busySuspended = false;
+    this._busyMonitorTimer = setInterval(() => {
+      const now = Date.now();
+      if (this._busySuspended) { this._busyLagLast = now; return; }
+      const lag = now - this._busyLagLast;
+      this._busyLagLast = now;
+      if (lag >= 350) {
+        if (!this._busyLagOn) {
+          this._busyLagOn = true;
+          this._busyLagSince = now;
+          this._emit('app_busy', _dump({ source: 'main-loop', busy: true, lag }));
+        }
+        return;
+      }
+      if (!this._busyLagOn || now - this._busyLagSince < 600) return;
+      this._busyLagOn = false;
+      this._emit('app_busy', _dump({ source: 'main-loop', busy: false, lag }));
+    }, 150);
+    if (this._busyMonitorTimer.unref) this._busyMonitorTimer.unref();
+  }
+
+  suspendBusyMonitor() {
+    this._busySuspended = true;
+  }
+
+  resumeBusyMonitor() {
+    this._busySuspended = false;
+    this._busyLagLast = Date.now();
+  }
+
   setMainWindow(win) {
     this._mainWindow = win;
+    this._startBusyMonitor();
+  }
+
+  // 亚克力窗口背景：材质由 DWM 画，主进程只负责「材质 + 窗口底色」这一对状态。
+  // 返回实际是否生效（不支持的系统恒为 false），渲染侧据此决定是否挂 acrylic-window。
+  _applyWindowAcrylic(on) {
+    const win = this._mainWindow;
+    if (!win || win.isDestroyed()) return false;
+    const fallback = nativeTheme.shouldUseDarkColors ? '#111318' : '#FDFBFF';
+    return WindowMaterial.apply(win, !!on, fallback);
   }
 
   /**
@@ -760,6 +809,20 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       this._player._handleGaplessSwitch();
     });
 
+    // 虚拟低音参数由渲染进程算好后送过来，原生 DSP 在设备回调里应用。
+    ipcMain.handle('set_vbe_params', (_e, params) => {
+      if (this._player) this._player.setVbeParams(params);
+      return true;
+    });
+    ipcMain.handle('set_vbe_enabled', (_e, on) => {
+      if (this._player) this._player.setVbeEnabled(!!on);
+      return true;
+    });
+    ipcMain.handle('reset_vbe', () => {
+      if (this._player) this._player.resetVbe();
+      return true;
+    });
+
     ipcMain.handle('ffmpeg_flow_control', (_e, opts) => {
       const renderer = this._player._renderer;
       if (!renderer || !opts) return false;
@@ -824,20 +887,30 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     ipcMain.handle('search_tracks', (_e, query) => _dump(this._lib.searchTracks(query)));
 
     ipcMain.handle('open_folder_dialog', () => {
-      const result = dialog.showOpenDialogSync(this._mainWindow, {
-        title: '选择音乐文件夹',
-        properties: ['openDirectory'],
-      });
-      return (result && result.length > 0) ? result[0] : '';
+      this.suspendBusyMonitor();
+      try {
+        const result = dialog.showOpenDialogSync(this._mainWindow, {
+          title: '选择音乐文件夹',
+          properties: ['openDirectory'],
+        });
+        return (result && result.length > 0) ? result[0] : '';
+      } finally {
+        this.resumeBusyMonitor();
+      }
     });
 
     ipcMain.handle('pick_cache_folder', () => {
-      const result = dialog.showOpenDialogSync(this._mainWindow, {
-        title: '选择缓存文件夹',
-        buttonLabel: '选择',
-        properties: ['openDirectory', 'createDirectory'],
-      });
-      return (result && result.length > 0) ? result[0] : '';
+      this.suspendBusyMonitor();
+      try {
+        const result = dialog.showOpenDialogSync(this._mainWindow, {
+          title: '选择缓存文件夹',
+          buttonLabel: '选择',
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        return (result && result.length > 0) ? result[0] : '';
+      } finally {
+        this.resumeBusyMonitor();
+      }
     });
 
     ipcMain.handle('set_cache_dir', async (_e, newPath) => {
@@ -954,6 +1027,29 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     ipcMain.handle('set_repeat', (_e, mode) => {
       this._player.setRepeat(mode);
       this._settings.set('repeat', mode);
+    });
+
+    // 人声控制：落盘 + 转发给播放器，再广播 settings_changed 让渲染侧对齐
+    ipcMain.handle('set_vocal_control', (_e, enabled) => {
+      const on = !!enabled;
+      this._settings.set('vocal_control', on);
+      this._player.setVocalControl(on);
+      const settingsJson = _dump(this._settings.all());
+      this.emit('settings_changed', settingsJson);
+      this._emit('settings_changed', settingsJson);
+      return on;
+    });
+
+    ipcMain.handle('set_vocal_volume', (_e, level) => {
+      let v = parseInt(level, 10);
+      if (!isFinite(v)) v = 100;
+      v = Math.max(0, Math.min(100, v));
+      this._settings.set('vocal_volume', v);
+      this._player.setVocalVolume(v);
+      const settingsJson = _dump(this._settings.all());
+      this.emit('settings_changed', settingsJson);
+      this._emit('settings_changed', settingsJson);
+      return v;
     });
 
     ipcMain.handle('get_audio_devices', () => this._player.getAudioDevices());
@@ -1195,12 +1291,18 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     });
 
     ipcMain.handle('pick_artist_image', async (_e, name) => {
-      const picked = dialog.showOpenDialogSync(this._mainWindow, {
-        title: '选择艺人图片',
-        buttonLabel: '使用',
-        properties: ['openFile'],
-        filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'avif', 'gif'] }],
-      });
+      this.suspendBusyMonitor();
+      let picked;
+      try {
+        picked = dialog.showOpenDialogSync(this._mainWindow, {
+          title: '选择艺人图片',
+          buttonLabel: '使用',
+          properties: ['openFile'],
+          filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'avif', 'gif'] }],
+        });
+      } finally {
+        this.resumeBusyMonitor();
+      }
       if (!picked || picked.length === 0) return _dump({ ok: false, canceled: true });
       try {
         return _dump(await this._storeArtistImage(name, picked[0]));
@@ -1770,6 +1872,9 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     ipcMain.handle('save_settings', (_e, dataJson) => {
       const data = JSON.parse(dataJson);
       this._settings.update(data);
+      // 亚克力材质要在广播 settings_changed 之前落到窗口上：
+      // 渲染侧收到事件后立刻撤/挂 acrylic-window 类，两边必须是同一个状态。
+      if ('acrylic_background' in data) this._applyWindowAcrylic(!!data.acrylic_background);
       const settingsJson = _dump(this._settings.all());
       this.emit('settings_changed', settingsJson);
       this._emit('settings_changed', settingsJson);
@@ -1813,6 +1918,13 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       shell.openExternal(url);
       return true;
     });
+    // 亚克力窗口背景：on=true 申请 DWM acrylic + 透明窗口底色；返回实际生效状态。
+    ipcMain.handle('set_window_acrylic', (_e, enabled) => {
+      return this._applyWindowAcrylic(!!enabled);
+    });
+    // 只有 Win11 22H2+ 才有系统材质，设置页据此决定是否展示开关
+    ipcMain.handle('window_acrylic_support', () => WindowMaterial.isSupported());
+
     ipcMain.handle('minimize_window', (e) => {
       const win = BrowserWindow.fromWebContents(e.sender);
       if (win && !win.isDestroyed()) win.minimize();
@@ -1862,15 +1974,20 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     });
 
     ipcMain.handle('pick_tag_editor_path', () => {
-      const filters = process.platform === 'win32'
-        ? [{ name: '可执行文件', extensions: ['exe', 'bat', 'cmd'] }, { name: '所有文件', extensions: ['*'] }]
-        : [{ name: '所有文件', extensions: ['*'] }];
-      const result = dialog.showOpenDialogSync(this._mainWindow, {
-        title: '选择音乐标签编辑应用',
-        properties: ['openFile'],
-        filters: filters,
-      });
-      return (result && result.length > 0) ? result[0] : '';
+      this.suspendBusyMonitor();
+      try {
+        const filters = process.platform === 'win32'
+          ? [{ name: '可执行文件', extensions: ['exe', 'bat', 'cmd'] }, { name: '所有文件', extensions: ['*'] }]
+          : [{ name: '所有文件', extensions: ['*'] }];
+        const result = dialog.showOpenDialogSync(this._mainWindow, {
+          title: '选择音乐标签编辑应用',
+          properties: ['openFile'],
+          filters: filters,
+        });
+        return (result && result.length > 0) ? result[0] : '';
+      } finally {
+        this.resumeBusyMonitor();
+      }
     });
 
     ipcMain.handle('open_in_tag_editor', (_e, filePathOrPaths) => {
@@ -2288,6 +2405,15 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     this._closeFloatingWindow();
 
     this.stopAutoRefresh();
+
+    if (this._busyMonitorTimer) {
+      clearInterval(this._busyMonitorTimer);
+      this._busyMonitorTimer = null;
+      if (this._busyLagOn) {
+        try { this._emit('app_busy', _dump({ source: 'main-loop', busy: false, lag: 0 })); } catch {  }
+      }
+      this._busyLagOn = false;
+    }
 
     if (this._scanWorker) {
       try { this._scanWorker.stop(); } catch {  }
