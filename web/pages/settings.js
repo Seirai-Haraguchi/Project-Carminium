@@ -954,6 +954,10 @@
       sections.push(_buildDebugSection());
     }
 
+    if (typeof window.__iosFilterSettingsSections === 'function') {
+      sections = window.__iosFilterSettingsSections(sections);
+    }
+
     return sections;
   }
 
@@ -1236,6 +1240,9 @@
     }
     if (section.id === 'system') {
       _bindMemoryInfo();
+    }
+    if (typeof window.__iosBindSettingsSection === 'function') {
+      window.__iosBindSettingsSection(page.container, section, _lastSettings);
     }
   }
 
@@ -1937,9 +1944,22 @@
     };
   }
 
+  var _IS_IOS_SETTINGS = window.__CARMINIUM_PLATFORM__ === 'ios';
   var NP_SECONDARY_MAX = 5;
-  var NP_SECONDARY_DEFAULT = ['shuffle', 'repeat', 'like', 'audio_mode'];
-  var NP_SECONDARY_CANDIDATES = [
+  var NP_SECONDARY_DEFAULT = _IS_IOS_SETTINGS
+    ? ['shuffle', 'repeat', 'like', 'airplay']
+    : ['shuffle', 'repeat', 'like', 'audio_mode'];
+  var NP_SECONDARY_CANDIDATES = _IS_IOS_SETTINGS ? [
+    { id: 'shuffle', icon: 'shuffle', labelKey: 'settings.npSecondary.shuffle' },
+    { id: 'repeat', icon: 'repeat', labelKey: 'settings.npSecondary.repeat' },
+    { id: 'like', icon: 'favorite', labelKey: 'settings.npSecondary.like' },
+    { id: 'airplay', icon: 'airplay', labelKey: 'settings.npSecondary.airplay' },
+    { id: 'seek_back_5', icon: 'replay', labelKey: 'settings.npSecondary.seekBack5', rotate: true },
+    { id: 'seek_fwd_5', icon: 'forward', labelKey: 'settings.npSecondary.seekFwd5' },
+    { id: 'seek_back_30', icon: 'replay', labelKey: 'settings.npSecondary.seekBack30', rotate: true },
+    { id: 'seek_fwd_30', icon: 'forward', labelKey: 'settings.npSecondary.seekFwd30' },
+    { id: 'mute', icon: 'volume_up', labelKey: 'settings.npSecondary.mute' },
+  ] : [
     { id: 'shuffle', icon: 'shuffle', labelKey: 'settings.npSecondary.shuffle' },
     { id: 'repeat', icon: 'repeat', labelKey: 'settings.npSecondary.repeat' },
     { id: 'like', icon: 'favorite', labelKey: 'settings.npSecondary.like' },
@@ -2844,20 +2864,30 @@
   }
 
   function _refreshMonetFromSystem() {
-    if (!window.App || !window.__electronAPI || !window.__electronAPI.invoke) {
+    if (!window.App) {
       _monetFallback();
       return;
     }
-    window.__electronAPI.invoke('get_system_accent_color').then(function (rgb) {
+    function _onRgb(rgb) {
+      if (typeof rgb === 'string') {
+        try { rgb = JSON.parse(rgb); } catch (_) { rgb = null; }
+      }
       if (rgb && Array.isArray(rgb) && rgb.length === 3) {
         App.state.currentDominantRgb = rgb;
         App.utils.applyDynamicTheme(rgb, App.state.colorScheme);
       } else {
         _monetFallback();
       }
-    }).catch(function () {
-      _monetFallback();
-    });
+    }
+    if (window.__electronAPI && window.__electronAPI.invoke) {
+      window.__electronAPI.invoke('get_system_accent_color').then(_onRgb).catch(_monetFallback);
+      return;
+    }
+    if (App.utils && typeof App.utils.call === 'function') {
+      App.utils.call('get_system_accent_color').then(_onRgb).catch(_monetFallback);
+      return;
+    }
+    _monetFallback();
   }
 
   function _monetFallback() {

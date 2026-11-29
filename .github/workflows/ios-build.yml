@@ -1,0 +1,570 @@
+# Build unsigned iOS .ipa for Project Carminium (Tauri v2).
+# No Apple Developer certificate or provisioning profile is required.
+# The produced .ipa is uploaded as a GitHub Actions artifact for sideloading
+# (AltStore / SideStore / Sideloadly / TrollStore / LiveContainer, etc.).
+name: Build iOS (Unsigned IPA)
+
+on:
+  push:
+    branches:
+      - mobile
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.github/workflows/android-build.yml'
+      - 'src-tauri/plugins/tauri-plugin-carminium-audio/android/**'
+  pull_request:
+    branches:
+      - mobile
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.github/workflows/android-build.yml'
+      - 'src-tauri/plugins/tauri-plugin-carminium-audio/android/**'
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: 'Xcode build configuration (release or debug)'
+        required: false
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-unsigned:
+    name: Build Unsigned iOS IPA (arm64)
+    runs-on: macos-26
+    env:
+      RUST_BACKTRACE: '1'
+      CARGO_TERM_COLOR: always
+      # Placeholder team ID only for `tauri ios init --ci` so it never prompts
+      # interactively in CI; actual signing is completely disabled in xcodebuild.
+      APPLE_DEVELOPMENT_TEAM: '0000000000'
+      BUILD_CONFIG: ${{ github.event.inputs.configuration || 'release' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify Tauri project structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f src-tauri/Cargo.toml ] || [ ! -f src-tauri/tauri.conf.json ]; then
+            echo "::error::未找到 src-tauri/Cargo.toml 或 src-tauri/tauri.conf.json。请先在 iOS 分支完成 Tauri v2 工程初始化（npx tauri init）后再触发构建。"
+            exit 1
+          fi
+
+      - name: Read app version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f version.json ]; then
+            VERSION=$(node -p "require('./version.json').version" 2>/dev/null || jq -r '.version' version.json)
+          elif [ -f package.json ]; then
+            VERSION=$(jq -r '.version // "0.0.0"' package.json)
+          else
+            VERSION="0.0.0"
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: ${VERSION} (${SHORT_SHA})"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Rust toolchain (iOS arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Apple tooling (XcodeGen / CocoaPods)
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          xcodegen --version
+
+      - name: Install frontend dependencies & Tauri CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          elif [ -f package.json ]; then
+            npm install --no-audit --no-fund
+          fi
+
+          # Prefer local @tauri-apps/cli from node_modules; fall back to cargo-tauri v2.
+          if [ -x node_modules/.bin/tauri ]; then
+            echo "$(pwd)/node_modules/.bin" >> "$GITHUB_PATH"
+            ./node_modules/.bin/tauri --version
+          else
+            cargo install tauri-cli --version "^2" --locked
+            cargo tauri --version
+          fi
+
+      - name: Initialize Tauri iOS project (if not committed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -d src-tauri/gen/apple ] || [ -z "$(find src-tauri/gen/apple -maxdepth 1 -name '*.xcodeproj' 2>/dev/null | sed -n '1p')" ]; then
+            if [ -x node_modules/.bin/tauri ]; then
+              npx tauri ios init --ci
+            else
+              cargo tauri ios init --ci
+            fi
+          else
+            echo "Found existing src-tauri/gen/apple Xcode project; skipping tauri ios init."
+          fi
+
+      - name: Generate iOS Adaptive App Icons (iOS 26 Liquid Glass + iOS 18 Light/Dark/Tinted)
+        id: ios_icons
+        shell: bash
+        run: |
+          set -euo pipefail
+          ICON_SRC="src-tauri/icons/icon-mobile-ios.png"
+          [ -f "$ICON_SRC" ] || ICON_SRC="build/icon.png"
+          if [ -f "$ICON_SRC" ]; then
+            if [ -x node_modules/.bin/tauri ]; then
+              npx tauri icon "$ICON_SRC" --ios-color '#F7F2F4' || true
+            else
+              cargo tauri icon "$ICON_SRC" --ios-color '#F7F2F4' || true
+            fi
+          fi
+
+          # Upgrade Assets.xcassets/AppIcon.appiconset to iOS 18+ Light / Dark / Tinted universal set
+          APPICONSET="src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset"
+          if [ -d "$APPICONSET" ] && [ -f "src-tauri/icons/icon-mobile-ios.png" ] && [ -f "src-tauri/icons/icon-mobile-ios-dark.png" ] && [ -f "src-tauri/icons/icon-mobile-ios-tinted.png" ]; then
+            rm -rf "$APPICONSET"
+            mkdir -p "$APPICONSET"
+            cp "src-tauri/icons/icon-mobile-ios.png" "$APPICONSET/AppIcon-Light.png"
+            cp "src-tauri/icons/icon-mobile-ios-dark.png" "$APPICONSET/AppIcon-Dark.png"
+            cp "src-tauri/icons/icon-mobile-ios-tinted.png" "$APPICONSET/AppIcon-Tinted.png"
+            cat > "$APPICONSET/Contents.json" <<'JSONEOF'
+          {
+            "images": [
+              {
+                "filename": "AppIcon-Light.png",
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024"
+              },
+              {
+                "appearances": [
+                  {
+                    "appearance": "luminosity",
+                    "value": "dark"
+                  }
+                ],
+                "filename": "AppIcon-Dark.png",
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024"
+              },
+              {
+                "appearances": [
+                  {
+                    "appearance": "luminosity",
+                    "value": "tinted"
+                  }
+                ],
+                "filename": "AppIcon-Tinted.png",
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024"
+              }
+            ],
+            "info": {
+              "author": "xcode",
+              "version": 1
+            }
+          }
+          JSONEOF
+            echo "Prepared iOS 18 Light / Dark / Tinted AppIcon.appiconset."
+          fi
+
+          # Pre-flight test iOS 26 Liquid Glass Icon Composer bundle (AppIcon.icon)
+          USE_LIQUID_GLASS="false"
+          if [ -d "src-tauri/icons/AppIcon.icon" ]; then
+            rm -rf /tmp/carminium-icon-preflight
+            mkdir -p /tmp/carminium-icon-preflight
+            if xcrun actool \
+              --compile /tmp/carminium-icon-preflight \
+              --platform iphoneos \
+              --minimum-deployment-target 15.0 \
+              --target-device iphone \
+              --target-device ipad \
+              --app-icon AppIcon \
+              --output-partial-info-plist /tmp/carminium-icon-preflight/partial.plist \
+              src-tauri/icons/AppIcon.icon; then
+              if [ -f /tmp/carminium-icon-preflight/Assets.car ]; then
+                USE_LIQUID_GLASS="true"
+                echo "Pre-flight actool compiled AppIcon.icon (Liquid Glass) successfully!"
+                xcrun assetutil --info /tmp/carminium-icon-preflight/Assets.car | grep -E '"Name"|"AssetType"|"Appearance"' | head -n 40 || true
+              fi
+            else
+              echo "::warning::actool could not compile AppIcon.icon; falling back to iOS 18 Light/Dark/Tinted AppIcon.appiconset"
+            fi
+          fi
+          echo "use_liquid_glass=${USE_LIQUID_GLASS}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure unsigned Xcode project (project.yml + xcodegen)
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPLE_DIR="src-tauri/gen/apple"
+          PROJ_YML="$APPLE_DIR/project.yml"
+          if [ ! -f "$PROJ_YML" ]; then
+            echo "::error::project.yml not found at $PROJ_YML"
+            exit 1
+          fi
+
+          # Install AppIcon.icon (iOS 26 Liquid Glass) and remove duplicate AppIcon.appiconset when supported
+          USE_LIQUID_GLASS="${{ steps.ios_icons.outputs.use_liquid_glass }}"
+          if [ "$USE_LIQUID_GLASS" = "true" ] && [ -d "src-tauri/icons/AppIcon.icon" ]; then
+            rm -rf "$APPLE_DIR/AppIcon.icon"
+            cp -R "src-tauri/icons/AppIcon.icon" "$APPLE_DIR/AppIcon.icon"
+            rm -rf "$APPLE_DIR/Assets.xcassets/AppIcon.appiconset"
+            echo "Staged AppIcon.icon into $APPLE_DIR/AppIcon.icon (removed duplicate AppIcon.appiconset)."
+          fi
+
+          # Disable code signing in the generated Xcode project so `tauri ios build`
+          # archives the arm64 .app without requiring certificates or provisioning profiles.
+          python3 - "$PROJ_YML" "$USE_LIQUID_GLASS" <<'PYEOF'
+          import re, sys
+
+          path = sys.argv[1]
+          use_liquid_glass = sys.argv[2] == "true"
+          text = open(path, "r", encoding="utf-8").read()
+
+          # Remove any existing signing keys to avoid duplicate YAML keys
+          for key in (
+              "CODE_SIGN_STYLE",
+              "CODE_SIGN_IDENTITY",
+              "CODE_SIGNING_ALLOWED",
+              "CODE_SIGNING_REQUIRED",
+              "AD_HOC_CODE_SIGNING_ALLOWED",
+              "DEVELOPMENT_TEAM",
+          ):
+              text = re.sub(rf"^[ \t]*{key}:.*\n", "", text, flags=re.MULTILINE)
+
+          # Inject unsigned settings right after ENABLE_BITCODE
+          inject = (
+              "        ENABLE_BITCODE: false\n"
+              '        CODE_SIGN_STYLE: "Manual"\n'
+              '        CODE_SIGN_IDENTITY: ""\n'
+              '        CODE_SIGNING_ALLOWED: "NO"\n'
+              '        CODE_SIGNING_REQUIRED: "NO"\n'
+              '        AD_HOC_CODE_SIGNING_ALLOWED: "NO"\n'
+              '        DEVELOPMENT_TEAM: ""\n'
+          )
+          if "ENABLE_BITCODE: false" in text:
+              text = text.replace("        ENABLE_BITCODE: false\n", inject, 1)
+          else:
+              raise SystemExit("Could not locate ENABLE_BITCODE anchor in project.yml")
+
+          if use_liquid_glass:
+              if "ASSETCATALOG_COMPILER_APPICON_NAME" not in text:
+                  text = text.replace(
+                      '        DEVELOPMENT_TEAM: ""\n',
+                      '        DEVELOPMENT_TEAM: ""\n        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n',
+                      1,
+                  )
+              if "AppIcon.icon" not in text:
+                  # Insert AppIcon.icon right next to Assets.xcassets in target sources
+                  m = re.search(r"^([ \t]*)-[ \t]+path:[ \t]+Assets\.xcassets[^\n]*\n", text, flags=re.MULTILINE)
+                  if m:
+                      indent = m.group(1)
+                      text = text[:m.end()] + f"{indent}- path: AppIcon.icon\n" + text[m.end():]
+                  else:
+                      m2 = re.search(r"^([ \t]*)-[ \t]+Assets\.xcassets[^\n]*\n", text, flags=re.MULTILINE)
+                      if m2:
+                          indent = m2.group(1)
+                          text = text[:m2.end()] + f"{indent}- AppIcon.icon\n" + text[m2.end():]
+
+          open(path, "w", encoding="utf-8").write(text)
+          PYEOF
+
+          (cd "$APPLE_DIR" && xcodegen generate)
+          echo "Regenerated unsigned Xcode project via xcodegen."
+
+      - name: Configure iOS Info.plist (Background Audio & LAN access)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLIST=$(find src-tauri/gen/apple -maxdepth 3 -name 'Info.plist' ! -path '*Tests*' | sed -n '1p')
+          if [ -z "$PLIST" ]; then
+            echo "::error::Info.plist not found under src-tauri/gen/apple"
+            exit 1
+          fi
+          echo "Patching Info.plist: $PLIST"
+
+          # 1. Background audio playback (AVAudioSession .playback + AirPlay)
+          if ! /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST" >/dev/null 2>&1; then
+            /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
+          fi
+          if ! /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST" | grep -qw "audio"; then
+            /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes: string audio" "$PLIST"
+          fi
+
+          # 2. Allow LAN HTTP connections for self-hosted Navidrome / Subsonic / WebDAV servers
+          if ! /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity" "$PLIST" >/dev/null 2>&1; then
+            /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST"
+          fi
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity:NSAllowsArbitraryLoads" "$PLIST" >/dev/null 2>&1 || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity:NSAllowsLocalNetworking" "$PLIST" >/dev/null 2>&1 || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+
+          # 3. Local network permission prompt (LAN NAS / Subsonic / WebDAV)
+          if ! /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "$PLIST" >/dev/null 2>&1; then
+            /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 用于连接局域网内的 Navidrome / Subsonic / WebDAV 音乐服务器" "$PLIST"
+          fi
+
+          # 4. Expose Documents directory in iOS Files.app so users can copy local audio files directly
+          /usr/libexec/PlistBuddy -c "Delete :UIFileSharingEnabled" "$PLIST" >/dev/null 2>&1 || true
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :LSSupportsOpeningDocumentsInPlace" "$PLIST" >/dev/null 2>&1 || true
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST"
+
+          # 5. Sync display version from version.json (CFBundleShortVersionString must be numeric X.Y.Z)
+          RAW_VER="${{ steps.meta.outputs.version }}"
+          SHORT_VER=$(echo "$RAW_VER" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+          if [[ "$SHORT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${SHORT_VER}" "$PLIST" || true
+          fi
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$PLIST" || true
+
+          # 6. Declare UIScene lifecycle manifest (matches compiled TaoSceneDelegate in tao 0.37)
+          #    Enables proper SpringBoard foreground suppression, shrink-into-Dynamic-Island, and tap-to-open
+          /usr/libexec/PlistBuddy -c "Delete :UIApplicationSceneManifest" "$PLIST" >/dev/null 2>&1 || true
+          /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes bool false" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0 dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneConfigurationName string Default Configuration" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneDelegateClassName string TaoSceneDelegate" "$PLIST"
+
+          # 7. Explicit CFBundleDisplayName (SpringBoard / Dynamic Island / Control Center attribution)
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleDisplayName" "$PLIST" >/dev/null 2>&1 || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Project Carminium" "$PLIST"
+
+          # 8. Register custom URL scheme (carminium://)
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PLIST" >/dev/null 2>&1 || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLName string com.yunofactory.carminium" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string carminium" "$PLIST"
+
+          echo "Verified UIBackgroundModes:"
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST"
+          echo "Verified UIApplicationSceneManifest:"
+          /usr/libexec/PlistBuddy -c "Print :UIApplicationSceneManifest" "$PLIST"
+          echo "Verified CFBundleDisplayName:"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$PLIST"
+
+      - name: Rebuild Material Symbols Rounded font subset (official variable font)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f Fonts/MaterialSymbolsRounded-VariableFont.ttf ] && [ -f scripts/subset_fonts.py ]; then
+            python3 -m pip install --break-system-packages --quiet fonttools brotli || python3 -m pip install --user --quiet fonttools brotli
+            python3 scripts/subset_fonts.py
+            if [ -f web/fonts/material-symbols-rounded.subset.woff2 ]; then
+              mv -f web/fonts/material-symbols-rounded.subset.woff2 web/fonts/material-symbols-rounded.woff2
+            fi
+            rm -f web/fonts/_msr_pruned_tmp.woff2
+            ls -lh web/fonts/material-symbols-rounded.woff2
+          fi
+
+      - name: Build & Archive unsigned iOS app (tauri ios build)
+        id: build_ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$(pwd)/node_modules/.bin:$HOME/.cargo/bin:$PATH"
+
+          mkdir -p dist-ios
+          BUILD_LOG="$(pwd)/dist-ios/tauri-ios-build.log"
+          rm -f "$BUILD_LOG"
+
+          BUILD_ARGS=(ios build --ci --target aarch64)
+          if [ "${BUILD_CONFIG}" = "debug" ]; then
+            BUILD_ARGS+=(--debug)
+          fi
+
+          echo "Running: npx tauri ${BUILD_ARGS[*]}"
+          # `tauri ios build` launches the Tauri CLI options server (cli-options-server.json)
+          # required by Xcode's `Build Rust Code` script, compiles Rust + Swift plugin,
+          # and builds the arm64 .xcarchive. Its final `-exportArchive` step may exit non-zero
+          # when unsigned, so we check for the built `.app` inside the `.xcarchive` below.
+          set +e
+          if [ -x node_modules/.bin/tauri ]; then
+            npx tauri "${BUILD_ARGS[@]}" > "$BUILD_LOG" 2>&1
+          else
+            cargo tauri "${BUILD_ARGS[@]}" > "$BUILD_LOG" 2>&1
+          fi
+          TAURI_STATUS=$?
+          set -e
+
+          echo "tauri ios build exited with status: ${TAURI_STATUS}"
+
+          # Locate a genuinely built .app bundle (must contain Info.plist with CFBundleExecutable;
+          # use `read -r` so paths with spaces like `Project Carminium.app` are preserved).
+          APP_BUNDLE=""
+          while IFS= read -r candidate; do
+            [ -n "$candidate" ] || continue
+            if [ -f "$candidate/Info.plist" ] && /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$candidate/Info.plist" >/dev/null 2>&1; then
+              APP_BUNDLE="$candidate"
+              break
+            fi
+          done < <(
+            find src-tauri/gen/apple -type d -name '*.app' ! -path '*Tests*' 2>/dev/null || true
+            find "$HOME/Library/Developer/Xcode/DerivedData" -type d -name '*.app' -path '*iphoneos*' ! -path '*Tests*' ! -path '*Index.noindex*' 2>/dev/null || true
+          )
+
+          if [ -z "$APP_BUNDLE" ] || [ ! -d "$APP_BUNDLE" ]; then
+            echo "::error::Unsigned .app bundle was not produced (tauri status=${TAURI_STATUS}). Filtered log:"
+            grep -v '^    export ' "$BUILD_LOG" | tail -n 260 || true
+            exit 1
+          fi
+
+          echo "Found built unsigned .app bundle: ${APP_BUNDLE}"
+          echo "Tail of build log:"
+          grep -v '^    export ' "$BUILD_LOG" | tail -n 60 || true
+          echo "app_bundle=${APP_BUNDLE}" >> "$GITHUB_OUTPUT"
+
+      - name: Package unsigned .ipa
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="${{ steps.build_ios.outputs.app_bundle }}"
+          if [ -z "$APP_BUNDLE" ] || [ ! -d "$APP_BUNDLE" ]; then
+            echo "::error::Built .app bundle not found at: $APP_BUNDLE"
+            exit 1
+          fi
+
+          APP_NAME=$(basename "$APP_BUNDLE")
+          echo "Found .app bundle: $APP_BUNDLE"
+
+          # Verify ARM64 Mach-O executable and Info.plist
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_BUNDLE/Info.plist")
+          EXEC_PATH="$APP_BUNDLE/$EXEC_NAME"
+          test -f "$EXEC_PATH" || { echo "::error::Executable missing: $EXEC_PATH"; exit 1; }
+          ARCHS=$(lipo -archs "$EXEC_PATH")
+          echo "Executable '$EXEC_NAME' architectures: $ARCHS"
+          [[ "$ARCHS" == *"arm64"* ]] || { echo "::error::Expected arm64 binary, got: $ARCHS"; exit 1; }
+
+          # Verify background audio mode survived the build
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$APP_BUNDLE/Info.plist" | grep -qw "audio"
+
+          # Verify iOS 26 Liquid Glass IconImageStack in Assets.car (and compile directly via actool if needed)
+          USE_LIQUID_GLASS="${{ steps.ios_icons.outputs.use_liquid_glass }}"
+          if [ "$USE_LIQUID_GLASS" = "true" ] && [ -d "src-tauri/icons/AppIcon.icon" ]; then
+            HAS_STACK="false"
+            if [ -f "$APP_BUNDLE/Assets.car" ] && xcrun assetutil --info "$APP_BUNDLE/Assets.car" | grep -qi "IconImageStack"; then
+              HAS_STACK="true"
+              echo "Verified Liquid Glass IconImageStack inside $APP_BUNDLE/Assets.car!"
+            fi
+            if [ "$HAS_STACK" != "true" ]; then
+              echo "IconImageStack not found in built Assets.car; compiling AppIcon.icon directly into .app via actool..."
+              rm -rf "$APP_BUNDLE/AppIcon.icon"
+              PARTIAL_PLIST="/tmp/carminium-appicon-partial.plist"
+              rm -f "$PARTIAL_PLIST"
+              ACTOOL_INPUTS=("src-tauri/icons/AppIcon.icon")
+              if [ -d "src-tauri/gen/apple/Assets.xcassets" ]; then
+                ACTOOL_INPUTS+=("src-tauri/gen/apple/Assets.xcassets")
+              fi
+              xcrun actool \
+                --compile "$APP_BUNDLE" \
+                --platform iphoneos \
+                --minimum-deployment-target 15.0 \
+                --target-device iphone \
+                --target-device ipad \
+                --app-icon AppIcon \
+                --output-partial-info-plist "$PARTIAL_PLIST" \
+                "${ACTOOL_INPUTS[@]}"
+              if [ -f "$PARTIAL_PLIST" ]; then
+                python3 - "$APP_BUNDLE/Info.plist" "$PARTIAL_PLIST" <<'PYEOF'
+          import plistlib, sys
+          info_path, partial_path = sys.argv[1], sys.argv[2]
+          with open(info_path, "rb") as f:
+              info = plistlib.load(f)
+          with open(partial_path, "rb") as f:
+              partial = plistlib.load(f)
+          for k, v in partial.items():
+              info[k] = v
+          info["CFBundleIconName"] = "AppIcon"
+          with open(info_path, "wb") as f:
+              plistlib.dump(info, f)
+          print("Merged actool partial Info.plist keys:", list(partial.keys()))
+          PYEOF
+              fi
+              xcrun assetutil --info "$APP_BUNDLE/Assets.car" | grep -E '"Name"|"AssetType"|"Appearance"' | head -n 40 || true
+            fi
+          fi
+
+          # Strip any stray signature directories if present
+          rm -rf "$APP_BUNDLE/_CodeSignature"
+
+          STAGE_DIR="dist-ios/ipa-stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/Payload"
+          cp -R "$APP_BUNDLE" "$STAGE_DIR/Payload/"
+
+          VERSION="${{ steps.meta.outputs.version }}"
+          SHORT_SHA="${{ steps.meta.outputs.short_sha }}"
+          IPA_NAME="Carminium-${VERSION}-${SHORT_SHA}-ios-arm64-unsigned.ipa"
+          IPA_PATH="$(pwd)/dist-ios/${IPA_NAME}"
+
+          (cd "$STAGE_DIR" && zip -qry "$IPA_PATH" Payload)
+
+          IPA_SIZE=$(stat -f%z "$IPA_PATH")
+          echo "Created unsigned IPA: ${IPA_PATH} (${IPA_SIZE} bytes)"
+          test "$IPA_SIZE" -gt 1000000 || { echo "::error::IPA looks unexpectedly small (${IPA_SIZE} bytes)"; exit 1; }
+
+          # Sanity-check zip structure (sed avoids SIGPIPE under pipefail)
+          unzip -l "$IPA_PATH" | sed -n '1,30p'
+
+          echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+          echo "ipa_path=dist-ios/${IPA_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
+          path: ${{ steps.package.outputs.ipa_path }}
+          retention-days: 14

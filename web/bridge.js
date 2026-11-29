@@ -2,6 +2,16 @@
   'use strict';
 
   const isElectron = !!(window.__electronAPI && window.__electronAPI.isElectron);
+  const isTauri = !isElectron && !!(window.__TAURI__ || window.__TAURI_INTERNALS__);
+
+  if (isTauri) {
+    const isAndroid = /Android/i.test(navigator.userAgent || '');
+    window.__CARMINIUM_MOBILE__ = true;
+    window.__CARMINIUM_MOBILE_OS__ = isAndroid ? 'android' : 'ios';
+    window.__CARMINIUM_PLATFORM__ = 'ios';
+    document.documentElement.dataset.platform = 'ios';
+    document.documentElement.dataset.mobileOs = isAndroid ? 'android' : 'ios';
+  }
 
   const _handlers = {};
 
@@ -22,12 +32,8 @@
 
   window.__coverBase = '';
 
-  window.coverUrl = function (trackId, size) {
-    var url = window.__coverBase + '/cover/' + trackId;
-    if (size && size !== 'default' && size !== 'auto') {
-      url += '?size=' + encodeURIComponent(String(size));
-    }
-    return url;
+  window.coverUrl = function (trackId) {
+    return window.__coverBase + '/cover/' + trackId;
   };
 
   // 用户自定义头像后的版本号：改名/换图时递增，用来破 HTTP 缓存
@@ -111,6 +117,80 @@
     });
 
     setupMediaSession();
+  } else if (isTauri) {
+    const tauriCore = (window.__TAURI__ && window.__TAURI__.core) || window.__TAURI_INTERNALS__;
+    const tauriInvoke = tauriCore && tauriCore.invoke ? tauriCore.invoke.bind(tauriCore) : null;
+    const tauriEvent = window.__TAURI__ && window.__TAURI__.event;
+
+    window.__coverBase = (window.__CARMINIUM_MOBILE_OS__ === 'android')
+      ? 'http://carminium.localhost'
+      : 'carminium://localhost';
+
+    window.pywebview = {
+      api: new Proxy({}, {
+        get: function (_target, method) {
+          if (typeof method !== 'string') return undefined;
+          return function () {
+            const args = Array.prototype.slice.call(arguments);
+            if (!tauriInvoke) return Promise.resolve(undefined);
+            return tauriInvoke('dispatch_bridge', { method: method, args: args });
+          };
+        }
+      })
+    };
+
+    if (tauriEvent && typeof tauriEvent.listen === 'function') {
+      Promise.resolve(
+        tauriEvent.listen('bridge:event', function (evt) {
+          const data = evt && evt.payload;
+          if (data && data.event) {
+            window.__bridge.dispatch(data.event, data.payload);
+          }
+        })
+      ).catch(function (e) {
+        console.warn('[bridge] event.listen failed:', e);
+      });
+    }
+
+    // Surface any fatal boot JS error on #splash so iOS testing never gets a silent blank screen
+    window.addEventListener('error', function (ev) {
+      var splash = document.getElementById('splash');
+      if (splash && ev && ev.message) {
+        var errBox = document.createElement('p');
+        errBox.style.cssText = 'font-size:12px;color:#ffb4ab;margin-top:8px;padding:0 16px;word-break:break-word;text-align:center;';
+        errBox.textContent = 'JS Error: ' + ev.message;
+        splash.appendChild(errBox);
+      }
+    });
+
+    // Zero-polling Tauri v2 Channel for native AVPlayer position ticks
+    if (tauriInvoke && tauriCore && typeof tauriCore.Channel === 'function') {
+      try {
+        const playbackChannel = new tauriCore.Channel();
+        playbackChannel.onmessage = function (msg) {
+          if (!msg || msg.type !== 'tick') return;
+          if (typeof msg.positionMs === 'number') {
+            window.__bridge.dispatch('position_changed', msg.positionMs);
+          }
+          if (typeof msg.durationMs === 'number' && msg.durationMs > 0) {
+            window.__bridge.dispatch('duration_changed', msg.durationMs);
+          }
+        };
+        tauriInvoke('register_playback_channel', { channel: playbackChannel }).catch(function (e) {
+          console.warn('[bridge] register_playback_channel failed:', e);
+        });
+      } catch (e) {
+        console.warn('[bridge] Channel init failed:', e);
+      }
+    }
+
+    window.__appFrozen = false;
+    document.addEventListener('visibilitychange', function () {
+      window.__appFrozen = !!document.hidden;
+      if (!document.hidden) {
+        _onAppForeground();
+      }
+    });
   }
 
   const App = window.App || {};

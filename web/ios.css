@@ -1,0 +1,1302 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   Project Carminium — iOS (Tauri v2) Incremental Stylesheet
+   Scoped strictly to `html[data-platform="ios"]` so desktop/Electron is
+   100% unaffected and upstream merges stay conflict-free.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* Hide iOS-only elements on Desktop/Electron */
+.nav-item-ios-only,
+.np-ios-queue-btn,
+.ios-subpage-title {
+  display: none !important;
+}
+
+/* ── Shared iOS Rules (iPhone + iPad) ─────────────────────────────────── */
+html[data-platform="ios"] {
+  --ios-safe-top: var(--mobile-safe-top, env(safe-area-inset-top, 0px));
+  --ios-safe-bottom: var(--mobile-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --ios-safe-left: env(safe-area-inset-left, 0px);
+  --ios-safe-right: env(safe-area-inset-right, 0px);
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html[data-platform="ios"] body {
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Prevent iOS WKWebView auto-zoom when focusing inputs with font-size < 16px */
+html[data-platform="ios"] input,
+html[data-platform="ios"] textarea,
+html[data-platform="ios"] select {
+  font-size: 16px !important;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Remove Windows/desktop window controls & space-hint across all iOS devices */
+html[data-platform="ios"] .title-bar-min,
+html[data-platform="ios"] .title-bar-max,
+html[data-platform="ios"] .title-bar-close,
+html[data-platform="ios"] .title-bar-mini,
+html[data-platform="ios"] .space-hint-layer,
+html[data-platform="ios"] .nav-drawer-handle,
+html[data-platform="ios"] .now-playing-pane .np-volume {
+  display: none !important;
+}
+
+/* iPad (>= 768px): keep original desktop 3-mode layout intact, only respect Safe Area */
+@media (min-width: 768px) {
+  html[data-platform="ios"] .app-root {
+    grid-template-rows: calc(36px + var(--ios-safe-top)) 1fr;
+  }
+  html[data-platform="ios"] .title-bar {
+    padding-top: var(--ios-safe-top);
+    height: calc(36px + var(--ios-safe-top));
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen {
+    padding-top: calc(16px + var(--ios-safe-top));
+    padding-bottom: calc(12px + var(--ios-safe-bottom));
+  }
+}
+
+/* ── iPhone Mode (max-width: 767px) ───────────────────────────────────── */
+@media (max-width: 767px) {
+  html[data-platform="ios"] {
+    --ios-bottom-nav-h: 64px;
+    --ios-mini-h: 60px;
+    --ios-subbar-h: 48px;
+    --ios-page-px: 16px;
+    --track-list-inset: var(--ios-page-px);
+  }
+
+  /* 1. Root Shell: single-column content + fixed bottom nav bar */
+  html[data-platform="ios"] .app-root {
+    display: flex !important;
+    flex-direction: column;
+    grid-template-columns: none !important;
+    grid-template-rows: none !important;
+    width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  html[data-platform="ios"] .app-main {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    height: 100%;
+  }
+
+  /* Remove right sidebar Now Playing pane completely on iPhone */
+  html[data-platform="ios"] .app-shell,
+  html[data-platform="ios"] body.player-collapsed .app-shell,
+  html[data-platform="ios"] body.settings-active .app-shell {
+    display: block !important;
+    grid-template-columns: 1fr !important;
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* 2. Top Back Bar: hidden on 1st-level pages & Now Playing;
+        - Settings Level-2 / Search: subtle surface top bar with title
+        - Media detail pages (Playlists / Albums / Artists / Mix): transparent floating back button (no background bar!) */
+  html[data-platform="ios"] .title-bar {
+    display: none !important;
+  }
+  html[data-platform="ios"] body.ios-subpage:not(.np-fullscreen) .title-bar {
+    display: flex !important;
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: calc(var(--ios-subbar-h) + var(--ios-safe-top));
+    padding: var(--ios-safe-top) 12px 0;
+    background: color-mix(in srgb, var(--md-surface) 88%, transparent) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    backdrop-filter: blur(18px) saturate(1.3);
+    border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 28%, transparent) !important;
+    pointer-events: auto;
+    z-index: 900;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    box-sizing: border-box;
+  }
+  html[data-platform="ios"] body.ios-subpage.ios-subpage-transparent-bar:not(.np-fullscreen) .title-bar {
+    background: transparent !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    border-bottom: none !important;
+    box-shadow: none !important;
+    pointer-events: none !important;
+  }
+  html[data-platform="ios"] body.ios-subpage.ios-subpage-transparent-bar:not(.np-fullscreen) .title-bar-left {
+    pointer-events: none !important;
+  }
+  html[data-platform="ios"] body.ios-subpage.ios-subpage-transparent-bar:not(.np-fullscreen) .ios-subpage-title {
+    display: none !important;
+  }
+  html[data-platform="ios"] body.ios-subpage.ios-subpage-transparent-bar:not(.np-fullscreen) .title-bar-back {
+    background: color-mix(in srgb, var(--md-surface-container-high) 76%, transparent) !important;
+    -webkit-backdrop-filter: blur(14px) saturate(1.35);
+    backdrop-filter: blur(14px) saturate(1.35);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+    pointer-events: auto !important;
+  }
+  html[data-platform="ios"] .title-bar-logo,
+  html[data-platform="ios"] .title-bar-title-wrap,
+  html[data-platform="ios"] .title-bar-center,
+  html[data-platform="ios"] .title-bar-right {
+    display: none !important;
+  }
+  html[data-platform="ios"] .title-bar-left {
+    display: flex !important;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+    pointer-events: auto;
+  }
+  html[data-platform="ios"] .title-bar-back {
+    width: 38px;
+    height: 38px;
+    border-radius: 999px;
+    background: var(--md-surface-container-high);
+    color: var(--md-on-surface);
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+  html[data-platform="ios"] body.ios-subpage:not(.np-fullscreen) .ios-subpage-title {
+    display: block !important;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--md-on-surface);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  /* 3. Content pane: full width + safe top + extra top bar space when on a 2nd-level page */
+  html[data-platform="ios"] .content-pane,
+  html[data-platform="ios"] body.player-collapsed .content-pane {
+    width: 100%;
+    height: 100%;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    clip-path: none !important;
+    padding-top: var(--ios-safe-top);
+    padding-bottom: calc(var(--ios-bottom-nav-h) + var(--ios-mini-h) + 20px + var(--ios-safe-bottom)) !important;
+    box-sizing: border-box;
+    -webkit-overflow-scrolling: touch;
+  }
+  html[data-platform="ios"] body.settings-active .content-pane {
+    width: 100%;
+    height: 100%;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    clip-path: none !important;
+    padding-top: var(--ios-safe-top);
+    padding-bottom: calc(var(--ios-bottom-nav-h) + 16px + var(--ios-safe-bottom)) !important;
+    box-sizing: border-box;
+    -webkit-overflow-scrolling: touch;
+  }
+  html[data-platform="ios"] body.ios-subpage:not(.np-fullscreen) .content-pane {
+    padding-top: calc(var(--ios-safe-top) + var(--ios-subbar-h)) !important;
+  }
+  html[data-platform="ios"] body.ios-subpage.ios-subpage-transparent-bar:not(.np-fullscreen) .content-pane {
+    padding-top: calc(var(--ios-safe-top) + 12px) !important;
+  }
+  html[data-platform="ios"] body.ios-subpage.ios-subpage-hero:not(.np-fullscreen) .content-pane {
+    padding-top: 0 !important;
+  }
+  html[data-platform="ios"] body.ios-subpage.ios-subpage-hero:not(.np-fullscreen) .detail-header.hero {
+    border-radius: 0 !important;
+  }
+
+  /* 4. Bottom Navigation Bar (moved from left .nav-drawer) */
+  html[data-platform="ios"] .nav-drawer,
+  html[data-platform="ios"] body.settings-active .nav-drawer,
+  html[data-platform="ios"] body.nav-wide .nav-drawer {
+    display: flex !important;
+    position: fixed !important;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100% !important;
+    height: calc(var(--ios-bottom-nav-h) + var(--ios-safe-bottom));
+    margin: 0 !important;
+    padding: 4px 8px var(--ios-safe-bottom) !important;
+    border-radius: 0 !important;
+    clip-path: none !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center;
+    background: color-mix(in srgb, var(--md-surface-container) 92%, transparent);
+    -webkit-backdrop-filter: blur(22px) saturate(1.4);
+    backdrop-filter: blur(22px) saturate(1.4);
+    border-top: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
+    z-index: 800;
+    box-sizing: border-box;
+  }
+
+  html[data-platform="ios"] .nav-drawer .nav-section.nav-main {
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-around;
+    gap: 2px;
+    width: 100%;
+    height: 100%;
+  }
+
+  html[data-platform="ios"] .nav-drawer .nav-item,
+  html[data-platform="ios"] body.nav-wide .nav-drawer .nav-item {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 52px;
+    height: 100%;
+    padding: 4px 2px !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    gap: 3px !important;
+  }
+
+  html[data-platform="ios"] .nav-drawer .nav-item-ios-only {
+    display: flex !important;
+  }
+
+  html[data-platform="ios"] .nav-drawer .nav-item.ios-nav-hidden {
+    display: none !important;
+  }
+
+  html[data-platform="ios"] .nav-drawer .nav-indicator {
+    width: 52px;
+    height: 30px;
+  }
+
+  html[data-platform="ios"] .nav-drawer .nav-label {
+    font-size: 11px !important;
+    line-height: 14px !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  html[data-platform="ios"] body.np-fullscreen .nav-drawer {
+    display: none !important;
+  }
+
+  /* 5. Floating Mini Player lifted directly above Bottom Navigation Bar
+        (Hidden on Settings page, fullscreen Now Playing, and Onboarding) */
+  html[data-platform="ios"] .mini-player,
+  html[data-platform="ios"] body:not(.player-collapsed) .mini-player {
+    display: flex !important;
+    position: fixed !important;
+    left: 10px;
+    right: 10px;
+    bottom: calc(var(--ios-bottom-nav-h) + 8px + var(--ios-safe-bottom)) !important;
+    height: var(--ios-mini-h);
+    /* Inner height = 60px - 2px border = 58px -> cover (48px): 5px; next btn (40px): 9px */
+    padding: 0 9px 0 5px;
+    gap: 10px;
+    z-index: 810;
+    border: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  }
+  html[data-platform="ios"][data-theme="dark"] .mini-player,
+  html[data-platform="ios"][data-theme="dark"] body:not(.player-collapsed) .mini-player {
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18);
+  }
+
+  html[data-platform="ios"] body.settings-active .mini-player,
+  html[data-platform="ios"] body.np-fullscreen .mini-player,
+  html[data-platform="ios"] body.onboarding-active .mini-player {
+    display: none !important;
+  }
+
+  html[data-platform="ios"] .mini-player-progress-inline,
+  html[data-platform="ios"] #mini-btn-prev,
+  html[data-platform="ios"] #mini-btn-expand {
+    display: none !important;
+  }
+
+  html[data-platform="ios"] .mini-player-left {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  html[data-platform="ios"] .mini-player-controls {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  /* Disable desktop floating page-dock search bar & shadow completely on iPhone */
+  html[data-platform="ios"] .page-dock-layer,
+  html[data-platform="ios"] .page-dock,
+  html[data-platform="ios"] .page-dock-ghost {
+    display: none !important;
+  }
+
+  /* 6. Uniform Page Margins (--ios-page-px: 16px) & Right-Aligned Sort / Actions */
+  html[data-platform="ios"] .page-header {
+    padding: 14px var(--ios-page-px) 10px !important;
+    gap: 10px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    flex-wrap: nowrap !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .page-header-left {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 2px !important;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  html[data-platform="ios"] .page-title {
+    font-size: 24px !important;
+    line-height: 1.2 !important;
+    white-space: nowrap !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  html[data-platform="ios"] .page-subtitle {
+    margin-top: 0 !important;
+    font-size: 13px !important;
+    line-height: 1.3 !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  html[data-platform="ios"] .page-header-right,
+  html[data-platform="ios"] .page-actions {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    gap: 8px !important;
+    margin-left: auto !important;
+    flex-shrink: 0 !important;
+  }
+  html[data-platform="ios"] .page-header > #sort-select {
+    margin-left: auto !important;
+  }
+  html[data-platform="ios"] .page-header .btn-filled,
+  html[data-platform="ios"] #btn-play-all,
+  html[data-platform="ios"] #btn-add-library {
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+    height: 38px !important;
+    padding: 0 14px !important;
+    gap: 6px !important;
+  }
+
+  /* Compact icon-only sort button on iPhone; clicking still opens full sort menu */
+  html[data-platform="ios"] #sort-select {
+    position: relative;
+    width: 38px !important;
+    min-width: 0 !important;
+    flex-shrink: 0;
+  }
+  html[data-platform="ios"] #sort-select .md-select-trigger {
+    width: 38px !important;
+    min-width: 38px !important;
+    height: 38px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    justify-content: center !important;
+    gap: 0 !important;
+  }
+  html[data-platform="ios"] #sort-select .md-select-label,
+  html[data-platform="ios"] #sort-select .md-select-arrow {
+    display: none !important;
+  }
+  html[data-platform="ios"] #sort-select .md-select-menu {
+    right: 0 !important;
+    left: auto !important;
+    min-width: 176px !important;
+  }
+
+  html[data-platform="ios"] .search-bar,
+  html[data-platform="ios"] .search-bar--hero {
+    margin: 0 var(--ios-page-px) 10px !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .music-filter-chips {
+    margin-inline: var(--ios-page-px) !important;
+  }
+  html[data-platform="ios"] .music-filter-chips:empty {
+    display: none !important;
+  }
+  html[data-platform="ios"] .track-list,
+  html[data-platform="ios"] .artist-list,
+  html[data-platform="ios"] .folder-list,
+  html[data-platform="ios"] .search-artist-list {
+    padding: 4px var(--ios-page-px) 24px !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .album-grid {
+    padding: 4px var(--ios-page-px) 24px !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .ym-page {
+    --ym-gutter: var(--ios-page-px) !important;
+  }
+  html[data-platform="ios"] .ym-stats-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+  html[data-platform="ios"] .ym-stat-card {
+    padding: 14px 16px !important;
+    border-radius: 20px !important;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  html[data-platform="ios"] .ym-stat-card:nth-child(3) {
+    grid-column: 1 / -1 !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+  }
+  html[data-platform="ios"] .ym-stat-card:nth-child(3) .ym-stat-value {
+    margin-top: 0 !important;
+  }
+  html[data-platform="ios"] .ym-stat-value {
+    font-size: 26px !important;
+  }
+  html[data-platform="ios"] .ym-stats-chart-card {
+    margin-top: 12px !important;
+    padding: 16px !important;
+    border-radius: 20px !important;
+    box-sizing: border-box;
+  }
+  html[data-platform="ios"] .ym-stats-lists {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+    margin-top: 12px !important;
+  }
+  html[data-platform="ios"] .ym-top-list {
+    padding: 16px !important;
+    border-radius: 20px !important;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  html[data-platform="ios"] .ym-top-item-name {
+    font-size: 14px !important;
+  }
+  html[data-platform="ios"] .ym-top-item-sub {
+    font-size: 12px !important;
+  }
+
+  /* 6b. Detail Page Headers (Albums, Playlists, Your Mix, Artists):
+         Vertical mobile layout (cover -> badge/tag -> title -> meta -> actions), no divider */
+  html[data-platform="ios"] .detail-header:not(.hero) {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    text-align: center !important;
+    gap: 14px !important;
+    margin: 0 !important;
+    padding: 12px var(--ios-page-px) 16px !important;
+    border-bottom: none !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .detail-header:not(.hero) .detail-cover {
+    width: min(56vw, 216px) !important;
+    height: min(56vw, 216px) !important;
+    margin: 0 auto !important;
+  }
+  html[data-platform="ios"] .detail-header:not(.hero) .detail-meta {
+    width: 100% !important;
+    flex: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    text-align: center !important;
+    gap: 6px !important;
+    padding: 0 !important;
+  }
+  html[data-platform="ios"] .detail-header:not(.hero) .detail-name {
+    font-size: 22px !important;
+    line-height: 1.25 !important;
+    text-align: center !important;
+    margin: 0 !important;
+    word-break: break-word;
+  }
+  html[data-platform="ios"] .detail-header:not(.hero) .detail-byline,
+  html[data-platform="ios"] .detail-header:not(.hero) .detail-meta-line,
+  html[data-platform="ios"] .detail-header:not(.hero) .detail-sub,
+  html[data-platform="ios"] .detail-header:not(.hero) .playlist-owner {
+    margin: 0 !important;
+    text-align: center !important;
+    justify-content: center !important;
+    flex-wrap: wrap;
+  }
+  html[data-platform="ios"] .detail-header:not(.hero) .detail-alias {
+    justify-content: center !important;
+    margin-top: 2px !important;
+  }
+  html[data-platform="ios"] .detail-header:not(.hero) .detail-actions {
+    width: 100% !important;
+    justify-content: center !important;
+    flex-wrap: wrap !important;
+    gap: 10px !important;
+    margin-top: 8px !important;
+  }
+  html[data-platform="ios"] .detail-header .detail-play-btn {
+    height: 44px !important;
+    padding: 0 20px !important;
+    font-size: 14px !important;
+  }
+  html[data-platform="ios"] .detail-header .detail-icon-btn {
+    width: 44px !important;
+    height: 44px !important;
+  }
+  html[data-platform="ios"] .detail-header.hero {
+    border-bottom: none !important;
+  }
+  html[data-platform="ios"] .playlist-search-wrapper {
+    padding: 0 0 4px !important;
+  }
+  html[data-platform="ios"] .ym-mix-detail-header {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    text-align: center !important;
+    gap: 14px !important;
+    padding: 12px var(--ios-page-px) 16px !important;
+    margin: 0 !important;
+    border-bottom: none !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .ym-mix-detail-cover {
+    width: min(56vw, 216px) !important;
+    height: min(56vw, 216px) !important;
+    margin: 0 auto !important;
+  }
+  html[data-platform="ios"] .ym-mix-detail-meta {
+    width: 100% !important;
+    flex: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    text-align: center !important;
+    gap: 6px !important;
+    padding-bottom: 0 !important;
+  }
+  html[data-platform="ios"] .ym-mix-detail-badge {
+    margin: 0 !important;
+  }
+  html[data-platform="ios"] .ym-mix-detail-title {
+    font-size: 22px !important;
+    line-height: 1.25 !important;
+    white-space: normal !important;
+    text-align: center !important;
+    margin: 0 !important;
+    word-break: break-word;
+  }
+  html[data-platform="ios"] .ym-mix-detail-sub {
+    margin: 0 !important;
+    text-align: center !important;
+  }
+  html[data-platform="ios"] .ym-mix-detail-actions {
+    width: 100% !important;
+    justify-content: center !important;
+    flex-wrap: wrap !important;
+    gap: 10px !important;
+    margin-top: 8px !important;
+  }
+
+  /* 7. Now Playing Sheet on iPhone:
+        - Sidebar state removed (hidden unless .fullscreen)
+        - #np-split-btn (Full window / Theater) removed
+        - Top #np-content-switch preserved, ONLY middle [data-mode="duo"] removed
+        - Apple Music mutual-exclusion logic between lyrics and queue
+        - Secondary controls strictly match main controls width
+        - Lyrics/Queue top #np-mini-info has NO pill/rounded-rect background */
+  html[data-platform="ios"] .now-playing-pane:not(.fullscreen) {
+    display: none !important;
+  }
+
+  html[data-platform="ios"] #np-split-btn {
+    display: none !important;
+  }
+
+  html[data-platform="ios"] .np-ios-queue-btn {
+    display: inline-flex !important;
+  }
+
+  html[data-platform="ios"] .now-playing-pane.fullscreen {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    padding: calc(10px + var(--ios-safe-top)) 18px calc(14px + var(--ios-safe-bottom)) !important;
+    box-sizing: border-box;
+    grid-template-columns: 1fr !important;
+    justify-content: stretch !important;
+    gap: 10px !important;
+  }
+
+  html[data-platform="ios"] .now-playing-pane.fullscreen .np-top-bar {
+    width: 100% !important;
+    min-height: 44px;
+    padding: 0 !important;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* Keep original top #np-content-switch, delete ONLY middle duo mode */
+  html[data-platform="ios"] .np-content-seg[data-mode="duo"] {
+    display: none !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.np-content-solo .np-content-thumb {
+    left: 4px !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.np-content-lyrics .np-content-thumb {
+    left: 44px !important;
+  }
+  /* When Queue is active (Apple Music mutual exclusion), hide switch active thumb */
+  html[data-platform="ios"] .now-playing-pane.ios-queue-open .np-content-thumb {
+    opacity: 0 !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.ios-queue-open .np-content-seg.active {
+    color: var(--md-on-surface-variant) !important;
+  }
+
+  /* Mode 1: solo (no lyrics) — original cover + 3-line info + progress + controls */
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-solo:not(.ios-queue-open) {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: auto 1fr auto auto !important;
+    grid-template-areas:
+      "topbar"
+      "info"
+      "main"
+      "secondary" !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-solo:not(.ios-queue-open) .np-mini-info {
+    display: none !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-solo:not(.ios-queue-open) .np-panel--info.active {
+    display: flex !important;
+    flex-direction: column;
+    justify-content: center;
+    gap: 14px;
+    min-height: 0;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-solo:not(.ios-queue-open) .np-cover-wrap {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-solo:not(.ios-queue-open) .np-cover {
+    width: min(82vw, 340px, 40dvh);
+    height: min(82vw, 340px, 40dvh);
+    max-width: 100%;
+    max-height: 100%;
+  }
+  /* Generous touch hit target for progress bar dragging on iPhone */
+  html[data-platform="ios"] .now-playing-pane.fullscreen .np-progress-bar {
+    height: 34px !important;
+    touch-action: none !important;
+  }
+
+  /* Match exact width & horizontal alignment between main controls and secondary controls */
+  html[data-platform="ios"] .now-playing-pane.fullscreen .np-main-controls,
+  html[data-platform="ios"] .now-playing-pane.fullscreen .np-secondary-controls {
+    width: 100% !important;
+    max-width: 360px !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen .np-secondary-controls {
+    margin-top: 0 !important;
+    margin-bottom: 6px !important;
+  }
+
+  /* Mode 2: lyrics only — #np-mini-info at top WITHOUT rounded-rect background */
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-lyrics:not(.ios-queue-open) {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: auto auto 1fr auto !important;
+    grid-template-areas:
+      "topbar"
+      "mini"
+      "lyrics"
+      "main" !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-lyrics:not(.ios-queue-open) .np-mini-info,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-mini-info {
+    display: flex !important;
+    grid-area: mini;
+    align-items: center;
+    gap: 12px;
+    margin: 0 !important;
+    padding: 4px 2px 6px !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    min-width: 0;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-lyrics:not(.ios-queue-open) .np-mini-cover,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-mini-cover {
+    width: 48px;
+    height: 48px;
+    border-radius: 10px !important;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-lyrics:not(.ios-queue-open) .np-mini-text,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-mini-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-lyrics:not(.ios-queue-open) .np-mini-title,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-mini-title {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-lyrics:not(.ios-queue-open) .np-mini-artist,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-mini-artist {
+    font-size: 13px;
+    line-height: 1.3;
+    margin: 0;
+    color: var(--md-on-surface-variant);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-lyrics:not(.ios-queue-open) .np-panel--lyrics.active {
+    grid-area: lyrics;
+    display: flex !important;
+    padding-top: 0 !important;
+    min-height: 0;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-lyrics:not(.ios-queue-open) .np-lyrics:not(:has(.np-lyrics-placeholder)) {
+    padding: 20% 8px 34% !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.np-content-lyrics:not(.ios-queue-open) .np-lyrics:has(.np-lyrics-placeholder) {
+    width: 100%;
+    height: 100%;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 16px 44px !important;
+  }
+  /* Always keep lyrics toolbar visible on touch devices (no hover state) */
+  html[data-platform="ios"] .now-playing-pane.fullscreen .np-lyrics-toolbar {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+
+  /* Queue View Mode when tapping topbar #btn-ios-queue (Apple Music mutual exclusion) */
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: auto auto 1fr auto !important;
+    grid-template-areas:
+      "topbar"
+      "mini"
+      "queue"
+      "main" !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-panel--info,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-panel--info.active,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-panel--lyrics,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-panel--lyrics.active,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-secondary-controls,
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-pivot {
+    display: none !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-panel--queue {
+    display: flex !important;
+    flex-direction: column !important;
+    grid-area: queue !important;
+    position: relative !important;
+    inset: auto !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-panel--queue .np-queue-list {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    padding: 4px 0 12px !important;
+    box-sizing: border-box !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  html[data-platform="ios"] .ios-queue-empty {
+    width: 100%;
+    height: 100%;
+    min-height: 180px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: var(--md-on-surface-variant);
+    opacity: 0.72;
+  }
+  html[data-platform="ios"] .ios-queue-empty .material-symbols-rounded {
+    font-size: 40px;
+  }
+  html[data-platform="ios"] .ios-queue-empty p {
+    margin: 0;
+    font-size: 14px;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.ios-queue-open .np-ios-queue-btn {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+  }
+
+  /* 8. Settings Page on iPhone: 2-level navigation (Category List -> Detail Page)
+        + unified --ios-page-px (16px) horizontal margins with zero double-inset
+        + 2-line layout for rows with wide controls (buttons/selects/inputs/sliders) */
+  html[data-platform="ios"] .settings-page {
+    --md-comp-seglist-inset: 0px !important;
+    position: relative !important;
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    overflow: visible !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Level 1: Category List */
+  html[data-platform="ios"] body:not(.ios-settings-detail) .settings-nav {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 12px var(--ios-page-px) 24px !important;
+    border-right: none !important;
+    background: transparent !important;
+    overflow: visible !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] body:not(.ios-settings-detail) .settings-content {
+    display: none !important;
+  }
+  html[data-platform="ios"] .settings-nav-header {
+    padding: 6px 0 14px !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .settings-nav-header-title {
+    font-size: 28px !important;
+    font-weight: 700 !important;
+  }
+  html[data-platform="ios"] .settings-nav-list,
+  html[data-platform="ios"] .settings-nav .md-seglist {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 2px !important;
+    width: 100% !important;
+    margin: 0 !important;
+    margin-inline: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .settings-nav-item {
+    width: 100% !important;
+    min-height: 56px !important;
+    margin: 0 !important;
+    padding: 12px 16px !important;
+    border-radius: 6px !important;
+    background: var(--md-surface-container) !important;
+    color: var(--md-on-surface) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 14px !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .settings-nav-item:first-child {
+    border-top-left-radius: 20px !important;
+    border-top-right-radius: 20px !important;
+  }
+  html[data-platform="ios"] .settings-nav-item:last-child {
+    border-bottom-left-radius: 20px !important;
+    border-bottom-right-radius: 20px !important;
+  }
+  html[data-platform="ios"] .settings-nav-item:active {
+    background: var(--md-surface-container-high) !important;
+  }
+  html[data-platform="ios"] .settings-nav-item .settings-nav-label {
+    flex: 1 1 auto;
+    text-align: left;
+    font-size: 16px !important;
+    font-weight: 500 !important;
+  }
+  html[data-platform="ios"] .settings-nav-item .ios-settings-chevron {
+    font-size: 20px;
+    color: var(--md-on-surface-variant);
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  /* Level 2: Category Detail */
+  html[data-platform="ios"] body.ios-settings-detail .settings-nav {
+    display: none !important;
+  }
+  html[data-platform="ios"] body.ios-settings-detail .settings-content {
+    --md-comp-seglist-inset: 0px;
+    display: block !important;
+    flex: 1 1 auto;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 8px var(--ios-page-px) 28px !important;
+    overflow: visible !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .settings-page .md-seglist,
+  html[data-platform="ios"] .settings-content .md-seglist,
+  html[data-platform="ios"] .settings-content .settings-group,
+  html[data-platform="ios"] .settings-content .settings-row-full,
+  html[data-platform="ios"] .settings-content .settings-notice,
+  html[data-platform="ios"] .settings-content .settings-memory-info {
+    margin-inline: 0 !important;
+  }
+  html[data-platform="ios"] .settings-content .settings-group-header {
+    padding: 20px 4px 8px !important;
+  }
+  html[data-platform="ios"] .settings-content .settings-group-header:first-child {
+    padding-top: 4px !important;
+  }
+  html[data-platform="ios"] .settings-content .about-page {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  html[data-platform="ios"] .settings-group,
+  html[data-platform="ios"] .settings-row {
+    box-sizing: border-box !important;
+  }
+
+  /* Stack wide settings controls onto 2 clean rows on iPhone (keep .toggle switches 1-row) */
+  html[data-platform="ios"] .settings-row {
+    gap: 10px 12px !important;
+  }
+  html[data-platform="ios"] .settings-row:not(:has(.toggle)) {
+    flex-wrap: wrap !important;
+    align-items: center !important;
+  }
+  html[data-platform="ios"] .settings-row:not(:has(.toggle)) .settings-row-body {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+  }
+  html[data-platform="ios"] .settings-row:not(:has(.toggle)) .settings-row-trailing {
+    flex: 1 0 100% !important;
+    width: 100% !important;
+    margin-left: 0 !important;
+    padding-top: 2px;
+    display: flex !important;
+    justify-content: flex-start !important;
+  }
+  html[data-platform="ios"] .settings-row .md-dropdown,
+  html[data-platform="ios"] .settings-row .md-dropdown-trigger,
+  html[data-platform="ios"] .settings-row .settings-font-input,
+  html[data-platform="ios"] .settings-row .md-slider-wrap {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+  html[data-platform="ios"] .settings-row .md-dropdown-trigger {
+    justify-content: space-between !important;
+  }
+  html[data-platform="ios"] .settings-row .md-dropdown-menu {
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  /* 9. iPhone More Popup (.mdx style) & Dedicated More Page */
+  html[data-platform="ios"] .ios-more-popup {
+    position: fixed;
+    right: 12px;
+    bottom: calc(var(--ios-bottom-nav-h) + 10px + var(--ios-safe-bottom));
+    width: min(260px, calc(100vw - 24px));
+    max-height: 62dvh;
+    z-index: 950;
+    display: flex;
+    flex-direction: column;
+    animation: nav-submenu-in var(--motion-spatial-fast);
+  }
+  html[data-platform="ios"] .ios-more-popup[hidden] {
+    display: none !important;
+  }
+  html[data-platform="ios"] .ios-more-page {
+    padding: 16px var(--ios-page-px) 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-sizing: border-box;
+  }
+  html[data-platform="ios"] .ios-more-page-title {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--md-on-surface);
+  }
+  html[data-platform="ios"] .ios-more-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  html[data-platform="ios"] .ios-more-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 14px;
+    border: none;
+    border-radius: var(--md-sys-shape-corner-large);
+    background: var(--md-surface-container);
+    color: var(--md-on-surface);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+  html[data-platform="ios"] .ios-more-card:active {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+  }
+  html[data-platform="ios"] .ios-more-card .material-symbols-rounded {
+    font-size: 24px;
+    color: var(--md-primary);
+  }
+
+  /* 10. Responsive grids, track actions & mobile modals */
+  html[data-platform="ios"] .track-action-btn,
+  html[data-platform="ios"] .track-row .track-more-btn {
+    opacity: 1 !important;
+    visibility: visible !important;
+  }
+  html[data-platform="ios"] .settings-modal-wrap,
+  html[data-platform="ios"] .dialog-box,
+  html[data-platform="ios"] .md-dialog {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+    max-height: 82dvh !important;
+  }
+  html[data-platform="ios"] .nav-submenu {
+    left: 12px !important;
+    right: 12px !important;
+    top: auto !important;
+    bottom: calc(var(--ios-bottom-nav-h) + 10px + var(--ios-safe-bottom)) !important;
+    width: auto !important;
+    max-height: 66dvh !important;
+  }
+  html[data-platform="ios"] .albums-grid,
+  html[data-platform="ios"] .mix-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  /* 11. Native Page Transitions & Interactive Swipe-Back / Predictive Back Animations */
+  @keyframes mobile-ios-push-in {
+    from {
+      transform: translate3d(100%, 0, 0);
+      opacity: 0.96;
+      box-shadow: -10px 0 28px rgba(0, 0, 0, 0.18);
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+      box-shadow: 0 0 0 rgba(0, 0, 0, 0);
+    }
+  }
+  @keyframes mobile-ios-pop-in {
+    from {
+      transform: translate3d(-26%, 0, 0);
+      opacity: 0.72;
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes mobile-android-push-in {
+    from {
+      transform: translate3d(24%, 0, 0);
+      opacity: 0;
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes mobile-android-pop-in {
+    from {
+      transform: translate3d(-16%, 0, 0);
+      opacity: 0.35;
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes mobile-np-sheet-in {
+    from {
+      transform: translate3d(0, 100%, 0);
+      opacity: 0.92;
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes mobile-np-sheet-out {
+    from {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+    to {
+      transform: translate3d(0, 100%, 0);
+      opacity: 0.85;
+    }
+  }
+
+  /* Disable legacy desktop blur-in / blur-out transitions on mobile */
+  html[data-platform="ios"] .page-enter:not(.mobile-anim-push-in):not(.mobile-anim-pop-in),
+  html[data-platform="ios"] .settings-view-landing,
+  html[data-platform="ios"] .settings-view-enter-right,
+  html[data-platform="ios"] .settings-view-exit-left,
+  html[data-platform="ios"] .settings-view-exit-right,
+  html[data-platform="ios"] .mini-player.mini-entering,
+  html[data-platform="ios"] .mini-player.mini-leaving,
+  html[data-platform="ios"] .now-playing-pane.expanding,
+  html[data-platform="ios"] .now-playing-pane.collapsing,
+  html[data-platform="ios"] .now-playing-pane.fs-transitioning {
+    animation: none !important;
+  }
+
+  html[data-platform="ios"] .mobile-anim-push-in {
+    animation: mobile-ios-push-in 300ms cubic-bezier(0.32, 0.72, 0, 1) both !important;
+    will-change: transform, opacity;
+  }
+  html[data-platform="ios"] .mobile-anim-pop-in {
+    animation: mobile-ios-pop-in 260ms cubic-bezier(0.32, 0.72, 0, 1) both !important;
+    will-change: transform, opacity;
+  }
+  html[data-platform="ios"][data-mobile-os="android"] .mobile-anim-push-in {
+    animation: mobile-android-push-in 260ms cubic-bezier(0.2, 0, 0, 1) both !important;
+    will-change: transform, opacity;
+  }
+  html[data-platform="ios"][data-mobile-os="android"] .mobile-anim-pop-in {
+    animation: mobile-android-pop-in 240ms cubic-bezier(0.2, 0, 0, 1) both !important;
+    will-change: transform, opacity;
+  }
+  html[data-platform="ios"] .mobile-swipe-dragging {
+    will-change: transform, border-radius;
+    box-shadow: -8px 0 28px rgba(0, 0, 0, 0.18);
+  }
+
+  /* Apple Music Card-Stack Depth & Shared-Element Morph (Main Page <-> Now Playing <-> Lyrics)
+     IMPORTANT: Apply depth ONLY to .content-pane (a sibling of .now-playing-pane), NEVER to .app-main,
+     so position:fixed .now-playing-pane.fullscreen and .mini-player are NEVER trapped/shrunk/dimmed! */
+  html[data-platform="ios"] .app-shell {
+    background: #000;
+  }
+  html[data-platform="ios"] .content-pane {
+    background: var(--md-surface);
+    transform-origin: center top;
+    transition: transform 380ms cubic-bezier(0.32, 0.72, 0, 1),
+                border-radius 380ms cubic-bezier(0.32, 0.72, 0, 1),
+                filter 380ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  html[data-platform="ios"] body.np-fullscreen .content-pane {
+    transform: scale(0.93) translate3d(0, calc(var(--ios-safe-top) * 0.25 + 6px), 0);
+    border-radius: 24px !important;
+    overflow: hidden !important;
+    filter: brightness(0.76);
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen {
+    z-index: 960 !important;
+    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.32);
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.mobile-sheet-opening {
+    animation: none !important;
+  }
+  html[data-platform="ios"] .now-playing-pane.fullscreen.mobile-sheet-closing {
+    animation: none !important;
+    pointer-events: none !important;
+  }
+  html[data-platform="ios"] .mobile-am-cover-ghost {
+    position: fixed;
+    z-index: 10050;
+    pointer-events: none;
+    overflow: hidden;
+    transform-origin: top left;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--md-surface-container-highest);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+    will-change: transform, border-radius, opacity;
+  }
+  html[data-platform="ios"] .mobile-am-cover-ghost img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  html[data-platform="ios"] .mobile-am-cover-ghost .material-symbols-rounded {
+    font-size: 42%;
+    color: var(--md-primary);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html[data-platform="ios"] .mobile-anim-push-in,
+    html[data-platform="ios"] .mobile-anim-pop-in,
+    html[data-platform="ios"] .content-pane,
+    html[data-platform="ios"] .now-playing-pane.fullscreen {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}

@@ -118,8 +118,19 @@
     else el.textContent = text == null ? '' : text;
   }
 
+  const _IS_IOS = window.__CARMINIUM_PLATFORM__ === 'ios';
   const NP_SECONDARY_MAX = 5;
-  const NP_SECONDARY_DEFAULT = ['shuffle', 'repeat', 'like', 'audio_mode'];
+  const NP_SECONDARY_DEFAULT = _IS_IOS
+    ? ['shuffle', 'repeat', 'like', 'airplay']
+    : ['shuffle', 'repeat', 'like', 'audio_mode'];
+
+  function _formatMiniInfoSubtitle(track) {
+    var artist = (track && track.artist) || App.i18n.t('common.unknownArtist');
+    if (_IS_IOS && track && track.album) {
+      return artist + ' · ' + track.album;
+    }
+    return artist;
+  }
 
   const NP_SECONDARY_ACTIONS = {
     shuffle: {
@@ -141,6 +152,10 @@
       id: 'like', icon: 'favorite', titleKey: 'np.like', ariaKey: 'np.like',
       onClick: function () { App.backend.toggle_liked(); },
       isLiked: function () { return !!_isLiked; },
+    },
+    airplay: {
+      id: 'airplay', icon: 'airplay', titleKey: 'np.airplay', ariaKey: 'np.airplay',
+      onClick: function () { App.backend.open_airplay(); },
     },
     audio_mode: {
       id: 'audio_mode', variant: 'audio_mode',
@@ -302,7 +317,7 @@ let _lyricLineEls = null;
 
   function _beatUpdatePosition(ms) {
     var engine = App.audioEngine;
-    var now = engine && engine._ctx ? engine._ctx.currentTime : 0;
+    var now = (engine && engine._ctx) ? engine._ctx.currentTime : (performance.now() / 1000);
     if (!isSeeking && App.state.playbackState === 'playing' && _beatLocalBaseTime > 0) {
       var interpolated = _beatLocalBasePos + (now - _beatLocalBaseTime) * 1000;
       if (ms < interpolated && interpolated - ms < 200) {
@@ -315,7 +330,12 @@ let _lyricLineEls = null;
 
   function _beatGetPrecisePosition() {
     var engine = App.audioEngine;
-    if (!engine || !engine._ctx) return _beatLocalBasePos;
+    if (!engine || !engine._ctx) {
+      if (App.state.playbackState === 'playing' && _beatLocalBaseTime > 0) {
+        return _beatLocalBasePos + (performance.now() / 1000 - _beatLocalBaseTime) * 1000;
+      }
+      return _beatLocalBasePos;
+    }
     var rate = (engine._currentSource && engine._currentSource.playbackRate)
       ? engine._currentSource.playbackRate.value : 1.0;
     var elapsed = (engine._ctx.currentTime - _beatLocalBaseTime) * 1000 * rate;
@@ -904,53 +924,82 @@ let _lyricLineEls = null;
     var cached = _bgBlurSourceCache.get(url);
     if (cached) return Promise.resolve(cached);
     return new Promise(function (resolve) {
-      var img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.decoding = 'async';
-      img.onload = function () {
-        try {
-          var nw = img.naturalWidth || img.width;
-          var nh = img.naturalHeight || img.height;
-          var pal = _extractFluidColors(img);
-          if (!nw || !nh) { resolve({ base: url, surge: url, colors: pal }); return; }
-          var scale = Math.min(1, BG_BLUR_SOURCE_MAX / Math.max(nw, nh));
-          var w = Math.max(1, Math.round(nw * scale));
-          var h = Math.max(1, Math.round(nh * scale));
-          var src = document.createElement('canvas');
-          src.width = w;
-          src.height = h;
-          var sctx = src.getContext('2d');
-          if (!sctx) { resolve({ base: url, surge: url, colors: pal }); return; }
-          sctx.imageSmoothingEnabled = true;
-          sctx.imageSmoothingQuality = 'low';
-          sctx.drawImage(img, 0, 0, w, h);
-          var pad = Math.ceil(BG_BAKE_BLUR * 3);
-          function bake(filter) {
-            var c = document.createElement('canvas');
-            c.width = w;
-            c.height = h;
-            var ctx = c.getContext('2d');
-            if (!ctx) return null;
-            ctx.filter = filter;
-            ctx.drawImage(src, -pad, -pad, w + pad * 2, h + pad * 2);
-            return c.toDataURL('image/jpeg', BG_BAKE_JPEG_QUALITY);
+      function _runWithSrc(srcUrl, shouldRevoke) {
+        var img = new Image();
+        if (!shouldRevoke) img.crossOrigin = 'anonymous';
+        img.decoding = 'async';
+        img.onload = function () {
+          try {
+            var nw = img.naturalWidth || img.width;
+            var nh = img.naturalHeight || img.height;
+            var pal = _extractFluidColors(img);
+            if (!nw || !nh) {
+              if (shouldRevoke) { try { URL.revokeObjectURL(srcUrl); } catch (_) {} }
+              resolve({ base: url, surge: url, colors: pal });
+              return;
+            }
+            var scale = Math.min(1, BG_BLUR_SOURCE_MAX / Math.max(nw, nh));
+            var w = Math.max(1, Math.round(nw * scale));
+            var h = Math.max(1, Math.round(nh * scale));
+            var src = document.createElement('canvas');
+            src.width = w;
+            src.height = h;
+            var sctx = src.getContext('2d');
+            if (!sctx) {
+              if (shouldRevoke) { try { URL.revokeObjectURL(srcUrl); } catch (_) {} }
+              resolve({ base: url, surge: url, colors: pal });
+              return;
+            }
+            sctx.imageSmoothingEnabled = true;
+            sctx.imageSmoothingQuality = 'low';
+            sctx.drawImage(img, 0, 0, w, h);
+            var pad = Math.ceil(BG_BAKE_BLUR * 3);
+            function bake(filter) {
+              var c = document.createElement('canvas');
+              c.width = w;
+              c.height = h;
+              var ctx = c.getContext('2d');
+              if (!ctx) return null;
+              ctx.filter = filter;
+              ctx.drawImage(src, -pad, -pad, w + pad * 2, h + pad * 2);
+              return c.toDataURL('image/jpeg', BG_BAKE_JPEG_QUALITY);
+            }
+            var base = bake('blur(' + BG_BAKE_BLUR + 'px) saturate(1.6) brightness(1.05)');
+            var surge = bake('blur(' + BG_BAKE_BLUR + 'px) saturate(2.5) brightness(1.28)');
+            if (shouldRevoke) { try { URL.revokeObjectURL(srcUrl); } catch (_) {} }
+            var result = (base && surge)
+              ? { base: base, surge: surge, colors: pal }
+              : { base: url, surge: url, colors: pal };
+            if (_bgBlurSourceCache.size >= BG_BLUR_CACHE_LIMIT) {
+              _bgBlurSourceCache.delete(_bgBlurSourceCache.keys().next().value);
+            }
+            _bgBlurSourceCache.set(url, result);
+            resolve(result);
+          } catch (e) {
+            if (shouldRevoke) { try { URL.revokeObjectURL(srcUrl); } catch (_) {} }
+            resolve({ base: url, surge: url, colors: null });
           }
-          var base = bake('blur(' + BG_BAKE_BLUR + 'px) saturate(1.6) brightness(1.05)');
-          var surge = bake('blur(' + BG_BAKE_BLUR + 'px) saturate(2.5) brightness(1.28)');
-          var result = (base && surge)
-            ? { base: base, surge: surge, colors: pal }
-            : { base: url, surge: url, colors: pal };
-          if (_bgBlurSourceCache.size >= BG_BLUR_CACHE_LIMIT) {
-            _bgBlurSourceCache.delete(_bgBlurSourceCache.keys().next().value);
-          }
-          _bgBlurSourceCache.set(url, result);
-          resolve(result);
-        } catch (e) {
-          resolve({ base: url, surge: url, colors: null });
-        }
-      };
-      img.onerror = function () { resolve(null); };
-      img.src = url;
+        };
+        img.onerror = function () {
+          if (shouldRevoke) { try { URL.revokeObjectURL(srcUrl); } catch (_) {} }
+          resolve(null);
+        };
+        img.src = srcUrl;
+      }
+
+      if (window.__CARMINIUM_MOBILE__ && url.indexOf('blob:') !== 0 && typeof window.fetch === 'function') {
+        window.fetch(url).then(function (resp) {
+          if (!resp || !resp.ok) throw new Error('bg fetch failed');
+          return resp.blob();
+        }).then(function (blob) {
+          if (!blob || blob.size === 0) throw new Error('empty bg blob');
+          _runWithSrc(URL.createObjectURL(blob), true);
+        }).catch(function () {
+          _runWithSrc(url, false);
+        });
+      } else {
+        _runWithSrc(url, false);
+      }
     });
   }
 
@@ -1238,23 +1287,59 @@ let _lyricLineEls = null;
     }
 
     if (els.miniProgressBar) {
-      els.miniProgressBar.addEventListener('click', function (e) {
-        if (!duration) return;
+      var miniSeekPointerId = null;
+      function _miniPctFromEvent(e) {
         var rect = els.miniProgressBar.getBoundingClientRect();
-        var pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        if (!rect.width) return 0;
+        return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      }
+      function _applyMiniSeekVisual(pct) {
         if (els.miniProgressTrackFill) els.miniProgressTrackFill.style.width = (pct * 100) + '%';
         if (els.miniProgressThumb) els.miniProgressThumb.style.left = (pct * 100) + '%';
-        if (els.miniProgressBar) els.miniProgressBar.style.setProperty('--progress-val', (pct * 100) + '%');
-        App.backend.seek(Math.floor(pct * duration));
+        els.miniProgressBar.style.setProperty('--progress-val', (pct * 100) + '%');
+      }
+      function _onMiniPointerMove(e) {
+        if (miniSeekPointerId === null || e.pointerId !== miniSeekPointerId) return;
+        _applyMiniSeekVisual(_miniPctFromEvent(e));
+      }
+      function _onMiniPointerUp(e) {
+        if (miniSeekPointerId === null || e.pointerId !== miniSeekPointerId) return;
+        miniSeekPointerId = null;
+        isSeeking = false;
+        try { els.miniProgressBar.releasePointerCapture(e.pointerId); } catch (_) {}
+        document.removeEventListener('pointermove', _onMiniPointerMove);
+        document.removeEventListener('pointerup', _onMiniPointerUp);
+        document.removeEventListener('pointercancel', _onMiniPointerUp);
+        var pct = _miniPctFromEvent(e);
+        _applyMiniSeekVisual(pct);
+        if (duration) App.backend.seek(Math.floor(pct * duration));
+      }
+      els.miniProgressBar.addEventListener('pointerdown', function (e) {
+        if (!duration) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault();
+        miniSeekPointerId = e.pointerId;
+        isSeeking = true;
+        try { els.miniProgressBar.setPointerCapture(e.pointerId); } catch (_) {}
+        _applyMiniSeekVisual(_miniPctFromEvent(e));
+        document.addEventListener('pointermove', _onMiniPointerMove);
+        document.addEventListener('pointerup', _onMiniPointerUp);
+        document.addEventListener('pointercancel', _onMiniPointerUp);
       });
     }
 
-    els.barWrap.addEventListener('mousedown', function (e) {
+    var activeSeekPointerId = null;
+    els.barWrap.addEventListener('pointerdown', function (e) {
       if (!duration) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      activeSeekPointerId = e.pointerId;
       isSeeking = true;
+      try { els.barWrap.setPointerCapture(e.pointerId); } catch (_) {}
       _updateSeek(e);
-      document.addEventListener('mousemove', _onSeekMove);
-      document.addEventListener('mouseup', _onSeekUp);
+      document.addEventListener('pointermove', _onSeekMove);
+      document.addEventListener('pointerup', _onSeekUp);
+      document.addEventListener('pointercancel', _onSeekUp);
     });
 
     els.sliderVol.addEventListener('input', function (e) {
@@ -1422,6 +1507,7 @@ let _lyricLineEls = null;
 
     function _updateSeek(e) {
       const rect = els.barWrap.getBoundingClientRect();
+      if (!rect.width) return;
       let pct = (e.clientX - rect.left) / rect.width;
       pct = Math.max(0, Math.min(1, pct));
       els.barFill.style.width = (pct * 100) + '%';
@@ -1430,12 +1516,20 @@ let _lyricLineEls = null;
       els.timeCur.textContent = App.utils.formatDuration(pct * duration);
       els.timeDur.textContent = '-' + App.utils.formatDuration(duration - pct * duration);
     }
-    function _onSeekMove(e) { _updateSeek(e); }
+    function _onSeekMove(e) {
+      if (activeSeekPointerId !== null && e.pointerId !== activeSeekPointerId) return;
+      _updateSeek(e);
+    }
     function _onSeekUp(e) {
-      document.removeEventListener('mousemove', _onSeekMove);
-      document.removeEventListener('mouseup', _onSeekUp);
+      if (activeSeekPointerId !== null && e.pointerId !== activeSeekPointerId) return;
+      activeSeekPointerId = null;
+      try { els.barWrap.releasePointerCapture(e.pointerId); } catch (_) {}
+      document.removeEventListener('pointermove', _onSeekMove);
+      document.removeEventListener('pointerup', _onSeekUp);
+      document.removeEventListener('pointercancel', _onSeekUp);
       isSeeking = false;
       const rect = els.barWrap.getBoundingClientRect();
+      if (!rect.width) return;
       let pct = (e.clientX - rect.left) / rect.width;
       pct = Math.max(0, Math.min(1, pct));
       App.backend.seek(Math.floor(pct * duration));
@@ -1593,16 +1687,18 @@ let _lyricLineEls = null;
     els.album.textContent = track.album || '';
     
     if (track.has_cover) {
-      if (!isSameTrack || els.coverImg.style.display === 'none') {
-        els.coverImg.onload = function() {
-          if (App.state.monetSource !== 'system_wallpaper') {
-            const rgb = App.utils.extractDominantColor(els.coverImg);
+      var _applyCoverMonet = function () {
+        if (App.state.monetSource !== 'system_wallpaper') {
+          const rgb = App.utils.extractDominantColor(els.coverImg);
+          if (rgb) {
             App.utils.applyDynamicTheme(rgb);
             App.state.currentDominantRgb = rgb;
-          } else {
           }
-          els.cover.style.background = '';
-        };
+        }
+        els.cover.style.background = '';
+      };
+      if (!isSameTrack || els.coverImg.style.display === 'none') {
+        els.coverImg.onload = _applyCoverMonet;
         els.coverImg.onerror = function() {
           els.coverImg.style.display = 'none';
           els.coverIcon.style.display = '';
@@ -1612,11 +1708,16 @@ let _lyricLineEls = null;
           App.state.currentDominantRgb = null;
           _setBgCover(null, App.utils.hashColor(track.album || track.title));
         };
-        App.utils.loadCover(els.coverImg, track.id, 800);
+        App.utils.loadCover(els.coverImg, track.id);
+        if (els.coverImg.complete && els.coverImg.naturalWidth > 0 && els.coverImg.getAttribute('src')) {
+          _applyCoverMonet();
+        }
+      } else if (!App.state.currentDominantRgb && els.coverImg.complete && els.coverImg.naturalWidth > 0) {
+        _applyCoverMonet();
       }
       els.coverImg.style.display = '';
       els.coverIcon.style.display = 'none';
-      _setBgCover(window.coverUrl ? window.coverUrl(track.id, 384) : null, null);
+      _setBgCover(window.coverUrl ? window.coverUrl(track.id) : null, null);
     } else {
       els.coverImg.style.display = 'none';
       els.coverIcon.style.display = '';
@@ -1663,7 +1764,7 @@ let _lyricLineEls = null;
     } else {
       if (els.miniInfo) {
         _setTitle(els.miniInfoTitle, track.title || App.i18n.t('common.unknownTrack'));
-        els.miniInfoArtist.textContent = track.artist || App.i18n.t('common.unknownArtist');
+        els.miniInfoArtist.textContent = _formatMiniInfoSubtitle(track);
         if (track.has_cover) {
           if (!isSameTrack || els.miniInfoCoverImg.style.display === 'none') {
             els.miniInfoCoverImg.onerror = function() {
@@ -3311,7 +3412,15 @@ let _lyricLineEls = null;
     }
   }
 
+  var _lastPlayVisualState = null;
+
   np.updateState = function (state) {
+    var visualKey = state === 'loading' ? 'loading' : (state === 'playing' ? 'playing' : 'paused');
+    if (visualKey === _lastPlayVisualState) {
+      if (_videoBg) _videoBg.setPlaying(state === 'playing');
+      return;
+    }
+    _lastPlayVisualState = visualKey;
     if (state === 'loading') {
       np.setTrackLoading(true);
       App.utils.squeezeIcon(els.iconPlay, 'hourglass_top');
@@ -3742,6 +3851,41 @@ if (_videoBg) _videoBg.updatePosition(clampedMs);
     var host = _ensureSecondaryControls();
     if (!host || _secondaryControlsBound) return;
     _secondaryControlsBound = true;
+
+    // Material Design 3 Expressive connected button group press spring (reliable on touch + fast clicks)
+    var pressedBtn = null;
+    var pressedAt = 0;
+    var releaseTimer = null;
+    function _clearPressed(immediate) {
+      if (!pressedBtn) return;
+      var target = pressedBtn;
+      if (releaseTimer) { clearTimeout(releaseTimer); releaseTimer = null; }
+      var elapsed = performance.now() - pressedAt;
+      var remain = immediate ? 0 : Math.max(0, 115 - elapsed);
+      if (remain <= 0) {
+        target.classList.remove('is-pressed');
+        if (pressedBtn === target) pressedBtn = null;
+      } else {
+        releaseTimer = setTimeout(function () {
+          target.classList.remove('is-pressed');
+          if (pressedBtn === target) pressedBtn = null;
+          releaseTimer = null;
+        }, remain);
+      }
+    }
+    host.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      var btn = e.target.closest('[data-action]');
+      if (!btn || !host.contains(btn) || btn.disabled) return;
+      _clearPressed(true);
+      pressedBtn = btn;
+      pressedAt = performance.now();
+      btn.classList.add('is-pressed');
+    });
+    host.addEventListener('pointerup', function () { _clearPressed(false); });
+    host.addEventListener('pointercancel', function () { _clearPressed(true); });
+    host.addEventListener('pointerleave', function () { _clearPressed(false); });
+
     host.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-action]');
       if (!btn || !host.contains(btn)) return;
@@ -3929,7 +4073,9 @@ if (_videoBg) _videoBg.updatePosition(clampedMs);
     el.draggable = false;
 
     const row = document.createElement('div');
-    row.className = 'np-queue-item' + (index === currentIndex ? ' current' : '');
+    row.className = 'np-queue-item'
+      + (index === currentIndex ? ' current' : '')
+      + (index === _touchDragFromIndex ? ' dragging' : '');
     row.dataset.index = index;
     row.draggable = true;
 
@@ -3942,7 +4088,7 @@ if (_videoBg) _videoBg.updatePosition(clampedMs);
     }
 
     row.innerHTML = `
-      <button class="np-queue-drag" aria-label="${App.i18n.t('np.dragToReorder') || ''}">
+      <button class="np-queue-drag" type="button" draggable="false" aria-label="${App.i18n.t('np.dragToReorder') || ''}">
         <span class="np-queue-drag-icon"></span>
       </button>
       <div class="np-queue-cover-wrap">${coverHtml}</div>
@@ -4011,6 +4157,7 @@ if (_videoBg) _videoBg.updatePosition(clampedMs);
   let _queueCurrentIndex = 0;
   let _queueDelegationBound = false;
   var _draggedQueueItem = null;
+  var _touchDragFromIndex = -1;
 
   function _bindQueueDelegation() {
     if (_queueDelegationBound) return;
@@ -4018,7 +4165,14 @@ if (_videoBg) _videoBg.updatePosition(clampedMs);
     if (!list) return;
     _queueDelegationBound = true;
 
+    var touchSuppressClickUntil = 0;
+
     list.addEventListener('click', function (e) {
+      if (Date.now() < touchSuppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const item = e.target.closest('.np-queue-item');
       if (!item) return;
       const index = parseInt(item.dataset.index, 10);
@@ -4031,7 +4185,182 @@ if (_videoBg) _videoBg.updatePosition(clampedMs);
       App.backend.play_queue_at(index);
     });
 
+    // Touch / Pen drag-to-reorder via .np-queue-drag (works on mobile & touchscreen PCs)
+    var td = null; // { pointerId, fromIndex, toIndex, ghost, baseTop, offsetY, lastY, rafId }
+
+    function _clearDropIndicators() {
+      list.querySelectorAll('.np-queue-item.drag-over-top, .np-queue-item.drag-over-bottom').forEach(function (it) {
+        it.classList.remove('drag-over-top', 'drag-over-bottom');
+      });
+    }
+
+    function _updateTouchDropTarget(clientY) {
+      if (!td) return;
+      _clearDropIndicators();
+      var items = Array.prototype.slice.call(list.querySelectorAll('.np-queue-item'));
+      if (!items.length) return;
+
+      // Keep source row dimmed even after VirtualList recycles DOM nodes
+      items.forEach(function (it) {
+        var idx = parseInt(it.dataset.index, 10);
+        it.classList.toggle('dragging', idx === td.fromIndex);
+      });
+
+      var chosen = null;
+      var placeAfter = false;
+      var bestDist = Infinity;
+
+      for (var i = 0; i < items.length; i++) {
+        var r = items[i].getBoundingClientRect();
+        if (clientY >= r.top && clientY <= r.bottom) {
+          chosen = items[i];
+          placeAfter = clientY >= (r.top + r.height / 2);
+          break;
+        }
+        var mid = r.top + r.height / 2;
+        var dist = Math.abs(clientY - mid);
+        if (dist < bestDist) {
+          bestDist = dist;
+          chosen = items[i];
+          placeAfter = clientY >= mid;
+        }
+      }
+
+      if (!chosen) return;
+      var targetIdx = parseInt(chosen.dataset.index, 10);
+      if (!isFinite(targetIdx)) return;
+
+      var insertPos = placeAfter ? (targetIdx + 1) : targetIdx;
+      var toIndex = insertPos;
+      if (td.fromIndex < toIndex) toIndex -= 1;
+      toIndex = Math.max(0, Math.min(_queueData.length - 1, toIndex));
+      td.toIndex = toIndex;
+
+      if (targetIdx !== td.fromIndex) {
+        chosen.classList.add(placeAfter ? 'drag-over-bottom' : 'drag-over-top');
+      }
+    }
+
+    function _autoScrollStep() {
+      if (!td) return;
+      var rect = list.getBoundingClientRect();
+      var edge = 56;
+      var speed = 0;
+      if (td.lastY < rect.top + edge) {
+        var topRatio = Math.min(1, Math.max(0, (rect.top + edge - td.lastY) / edge));
+        speed = -Math.ceil(4 + topRatio * 14);
+      } else if (td.lastY > rect.bottom - edge) {
+        var botRatio = Math.min(1, Math.max(0, (td.lastY - (rect.bottom - edge)) / edge));
+        speed = Math.ceil(4 + botRatio * 14);
+      }
+      if (speed !== 0) {
+        var prevTop = list.scrollTop;
+        list.scrollTop = prevTop + speed;
+        if (list.scrollTop !== prevTop) {
+          _updateTouchDropTarget(td.lastY);
+        }
+      }
+      td.rafId = requestAnimationFrame(_autoScrollStep);
+    }
+
+    function _finishTouchDrag(cancelled) {
+      if (!td) return;
+      var state = td;
+      td = null;
+      _touchDragFromIndex = -1;
+      if (state.rafId) cancelAnimationFrame(state.rafId);
+      try { list.releasePointerCapture(state.pointerId); } catch (_) {}
+      window.removeEventListener('pointermove', _onTouchDragMove);
+      window.removeEventListener('pointerup', _onTouchDragUp);
+      window.removeEventListener('pointercancel', _onTouchDragCancel);
+      window.removeEventListener('touchmove', _preventTouchScroll);
+      if (state.ghost && state.ghost.parentNode) {
+        state.ghost.parentNode.removeChild(state.ghost);
+      }
+      _clearDropIndicators();
+      list.querySelectorAll('.np-queue-item.dragging').forEach(function (it) {
+        it.classList.remove('dragging');
+      });
+      touchSuppressClickUntil = Date.now() + 260;
+      if (!cancelled && state.toIndex !== null && state.toIndex !== state.fromIndex) {
+        App.backend.reorder_queue(state.fromIndex, state.toIndex);
+      }
+    }
+
+    function _preventTouchScroll(e) {
+      if (td && e.cancelable) e.preventDefault();
+    }
+
+    function _onTouchDragMove(e) {
+      if (!td || e.pointerId !== td.pointerId) return;
+      if (e.cancelable) e.preventDefault();
+      td.lastY = e.clientY;
+      var dy = e.clientY - td.offsetY - td.baseTop;
+      if (td.ghost) {
+        td.ghost.style.transform = 'translate3d(0, ' + dy.toFixed(1) + 'px, 0) scale(1.02)';
+      }
+      _updateTouchDropTarget(e.clientY);
+    }
+
+    function _onTouchDragUp(e) {
+      if (!td || e.pointerId !== td.pointerId) return;
+      _finishTouchDrag(false);
+    }
+
+    function _onTouchDragCancel(e) {
+      if (!td || e.pointerId !== td.pointerId) return;
+      _finishTouchDrag(true);
+    }
+
+    list.addEventListener('pointerdown', function (e) {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      var handle = e.target.closest('.np-queue-drag');
+      if (!handle) return;
+      var item = handle.closest('.np-queue-item');
+      if (!item || !list.contains(item)) return;
+      var fromIndex = parseInt(item.dataset.index, 10);
+      if (!isFinite(fromIndex) || _queueData.length < 2) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (td) _finishTouchDrag(true);
+
+      var rect = item.getBoundingClientRect();
+      var ghost = item.cloneNode(true);
+      ghost.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
+      ghost.classList.add('np-queue-drag-ghost');
+      ghost.draggable = false;
+      ghost.style.left = rect.left + 'px';
+      ghost.style.top = rect.top + 'px';
+      ghost.style.width = rect.width + 'px';
+      ghost.style.height = rect.height + 'px';
+      document.body.appendChild(ghost);
+
+      _touchDragFromIndex = fromIndex;
+      item.classList.add('dragging');
+
+      td = {
+        pointerId: e.pointerId,
+        fromIndex: fromIndex,
+        toIndex: fromIndex,
+        ghost: ghost,
+        baseTop: rect.top,
+        offsetY: e.clientY - rect.top,
+        lastY: e.clientY,
+        rafId: 0
+      };
+
+      try { list.setPointerCapture(e.pointerId); } catch (_) {}
+      window.addEventListener('pointermove', _onTouchDragMove, { passive: false });
+      window.addEventListener('pointerup', _onTouchDragUp);
+      window.addEventListener('pointercancel', _onTouchDragCancel);
+      window.addEventListener('touchmove', _preventTouchScroll, { passive: false });
+      td.rafId = requestAnimationFrame(_autoScrollStep);
+    });
+
     list.addEventListener('dragstart', function (e) {
+      if (td) { e.preventDefault(); return; }
       const item = e.target.closest('.np-queue-item');
       if (!item) return;
       _draggedQueueItem = item;
@@ -4484,6 +4813,7 @@ if (_videoBg) _videoBg.onFullscreenChange();
     var pane = document.getElementById('now-playing-pane');
     if (!pane || !pane.classList.contains('fullscreen')) return null;
     if (pane.classList.contains('fs-transitioning')) return null;
+    if (window.__CARMINIUM_MOBILE__ && window.innerWidth <= 767) return null;
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
     var candidates = [
       pane.querySelector('.np-panel--info.active'),
@@ -4573,16 +4903,23 @@ if (_videoBg) _videoBg.onFullscreenChange();
 
 function _updateLyricsSourceBadge() {
   if (!els.lyricsSource) return;
+  var t = function (key, fallback) {
+    if (window.App && App.i18n && App.i18n.t) {
+      var v = App.i18n.t(key);
+      if (v && v !== key) return v;
+    }
+    return fallback;
+  };
   var labels = {
-    'embedded': 'EMBEDDED',
-    'ncm': 'NETEASE CLOUD MUSIC',
-    'qqmusic': 'QQ MUSIC',
-    'lrclib': 'LRCLIB',
-    'amll': 'AMLL TTML DB',
-    'subsonic': 'EMBEDDED(SUBSONIC)',
+    'embedded': t('np.lyricsBadgeEmbedded', '内嵌'),
+    'ncm': t('np.lyricsBadgeNcm', '网易云'),
+    'qqmusic': t('np.lyricsBadgeQq', 'QQ音乐'),
+    'lrclib': t('np.lyricsBadgeLrclib', 'LRCLIB'),
+    'amll': t('np.lyricsBadgeAmll', 'AMLL'),
+    'subsonic': t('np.lyricsBadgeSubsonic', '远程内嵌'),
   };
   var displaySource = lyricsSource || lyricsSearchSource;
-  var label = labels[displaySource] || labels[lyricsSearchSource] || 'SELECT SOURCE';
+  var label = labels[displaySource] || labels[lyricsSearchSource] || t('np.lyricsBadgeSelect', '选择词源');
   els.lyricsSource.style.display = '';
   if (els.lyricsSourceLabel) {
     els.lyricsSourceLabel.textContent = label;
@@ -5098,7 +5435,7 @@ function _updateLyricsSourceBadge() {
       els.miniArtist.textContent = track.artist || App.i18n.t('common.unknownArtist');
       if (els.miniInfo) {
         _setTitle(els.miniInfoTitle, track.title || App.i18n.t('common.unknownTrack'));
-        els.miniInfoArtist.textContent = track.artist || App.i18n.t('common.unknownArtist');
+        els.miniInfoArtist.textContent = _formatMiniInfoSubtitle(track);
       }
     }
     np.updateAudioMode(App.state.isExclusive);

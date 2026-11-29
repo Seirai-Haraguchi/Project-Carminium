@@ -187,9 +187,9 @@
   --md-error-container:       #FFDAD6;
   --md-on-error-container:    #410002;
 
-  --md-background:            hsl(from var(--md-primary) h calc(s * 1.45) 90%);
+  --md-background:            #F8F9FC;
   --md-on-background:         #191C20;
-  --md-surface:               hsl(from var(--md-primary) h calc(s * 1.45) 90%);
+  --md-surface:               #F8F9FC;
   --md-on-surface:            #191C20;
   --md-surface-variant:       #DCE4EC;
   --md-on-surface-variant:    #40484F;
@@ -2768,7 +2768,8 @@ z-index: 1;
   overflow: hidden;
   display: flex;
   align-items: center;
-  padding: 0 16px;
+  /* Left: (64 - 48 cover)/2 = 8px; Right: (64 - 40 button)/2 = 12px */
+  padding: 0 12px 0 8px;
   gap: 16px;
   z-index: 50;
   transition: transform var(--motion-medium) var(--ease-standard);
@@ -2922,6 +2923,7 @@ z-index: 1;
   margin-bottom: 0;
   flex: 1 1 auto;
   min-width: 0;
+  touch-action: none;
 }
 
 .mini-progress-slot {
@@ -3135,7 +3137,7 @@ z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 4px;
+  padding: 0;
   flex: 1 1 0;
   justify-content: flex-end;
 }
@@ -4027,6 +4029,16 @@ padding: 0;
   text-align: center;
 }
 
+.np-lyrics:has(.np-lyrics-placeholder) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding-top: 24px !important;
+  padding-bottom: 56px !important;
+}
+
 .np-lyrics .np-lyrics-placeholder {
   flex: none;
   display: flex;
@@ -4035,6 +4047,7 @@ padding: 0;
   justify-content: center;
   gap: 12px;
   color: var(--md-on-surface-variant);
+  text-align: center;
 }
 .np-lyrics .np-lyrics-placeholder .material-symbols-rounded {
   font-size: 48px;
@@ -4079,10 +4092,13 @@ padding: 0;
   bottom: 12px;
   right: 12px;
   display: flex;
-  gap: 4px;
-  padding: 4px;
+  align-items: center;
+  height: 36px;
+  gap: 3px;
+  padding: 3px;
   border-radius: 9999px;
   background: var(--md-surface-container-high);
+  box-sizing: border-box;
   z-index: 10;
   opacity: 0;
   pointer-events: none;
@@ -4098,8 +4114,8 @@ padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border: none;
   border-radius: 9999px;
   background: transparent;
@@ -4109,7 +4125,7 @@ padding: 0;
               color 0.15s cubic-bezier(0.2, 0, 0, 1);
 }
 .np-lyrics-tool-btn .material-symbols-rounded {
-  font-size: 19px;
+  font-size: 18px;
   font-variation-settings: 'wght' 400, 'GRAD' 0, 'opsz' 20;
 }
 .np-lyrics-tool-btn:hover {
@@ -4129,12 +4145,14 @@ padding: 0;
   left: 12px;
   display: flex;
   align-items: center;
+  height: 36px;
   gap: 6px;
-  padding: 4px 8px 4px 4px;
+  padding: 3px 10px 3px 4px;
   border-radius: 9999px;
   background: color-mix(in srgb, var(--md-surface-container-high) 85%, transparent);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  box-sizing: border-box;
   z-index: 20;
   cursor: pointer;
   opacity: 0.7;
@@ -4156,8 +4174,8 @@ padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 9999px;
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
@@ -4800,6 +4818,7 @@ padding: 0;
   cursor: pointer;
   position: relative;
   margin-bottom: 4px;
+  touch-action: none;
 }
 .now-playing-pane .np-progress-bar {
   --progress-handle-h: var(--md-comp-progress-handle-height-pane);
@@ -4993,7 +5012,7 @@ padding: 0;
 .np-control-pill {
   flex: 1;
   height: 48px;
-  border-radius: var(--md-sys-shape-corner-full);
+  border-radius: 24px;
   background: var(--md-surface-container-high);
   color: var(--md-on-surface);
   display: inline-flex;
@@ -5048,9 +5067,11 @@ padding: 0;
 }
 
 .np-secondary-controls {
-
   --np-seg-height: 44px;
   --np-seg-outer: calc(var(--np-seg-height) / 2);
+  --np-seg-inner: var(--md-sys-shape-corner-small);
+  --np-seg-pressed: var(--md-sys-shape-corner-extra-small);
+  --np-seg-active-pressed: var(--md-sys-shape-corner-medium);
   display: flex;
   align-items: stretch;
   background: transparent;
@@ -5064,53 +5085,96 @@ padding: 0;
 }
 
 .np-secondary-controls > button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
   height: var(--np-seg-height);
   border: none;
-  border-radius: var(--md-sys-shape-corner-small);
+  border-radius: var(--np-seg-inner);
   background: var(--md-surface-container-high);
   color: var(--md-on-surface);
   font-family: inherit;
   cursor: pointer;
   transition: background var(--motion-effects-fast),
               color var(--motion-effects-fast),
-              border-radius var(--motion-spatial-fast);
+              border-radius var(--motion-spatial-fast),
+              flex-grow var(--motion-spatial-fast),
+              padding var(--motion-spatial-fast);
 }
 
 .np-secondary-controls > button:first-child {
-  border-radius: var(--np-seg-outer) var(--md-sys-shape-corner-small) var(--md-sys-shape-corner-small) var(--np-seg-outer);
+  border-radius: var(--np-seg-outer) var(--np-seg-inner) var(--np-seg-inner) var(--np-seg-outer);
 }
 .np-secondary-controls > button:last-child {
-  border-radius: var(--md-sys-shape-corner-small) var(--np-seg-outer) var(--np-seg-outer) var(--md-sys-shape-corner-small);
+  border-radius: var(--np-seg-inner) var(--np-seg-outer) var(--np-seg-outer) var(--np-seg-inner);
+}
+.np-secondary-controls > button:only-child {
+  border-radius: var(--np-seg-outer);
 }
 
 .np-secondary-controls > button:hover {
   background: var(--md-surface-container-highest);
   color: var(--md-on-surface);
 }
-.np-secondary-controls > button:active {
+
+/* Material Design 3 Expressive Connected Button Group:
+   Pressing expands the active segment smoothly (pushing neighbors) & morphs inner corners */
+.np-secondary-controls > button:not(:disabled):active,
+.np-secondary-controls > button:not(:disabled).is-pressed {
+  flex-grow: 1.24;
   background: color-mix(in srgb, var(--md-on-surface) var(--md-sys-state-pressed-state-layer-opacity), var(--md-surface-container-high));
+  border-radius: var(--np-seg-pressed);
+}
+.np-secondary-controls > button:first-child:not(:disabled):active,
+.np-secondary-controls > button:first-child:not(:disabled).is-pressed {
+  border-radius: var(--np-seg-outer) var(--np-seg-pressed) var(--np-seg-pressed) var(--np-seg-outer);
+}
+.np-secondary-controls > button:last-child:not(:disabled):active,
+.np-secondary-controls > button:last-child:not(:disabled).is-pressed {
+  border-radius: var(--np-seg-pressed) var(--np-seg-outer) var(--np-seg-outer) var(--np-seg-pressed);
+}
+.np-secondary-controls > button:only-child:not(:disabled):active,
+.np-secondary-controls > button:only-child:not(:disabled).is-pressed {
+  border-radius: var(--np-seg-active-pressed);
 }
 
+/* Checked pill uses exact half-height radius (22px, NOT 9999px) so CSS spring morphs smoothly across full 350ms */
 .np-secondary-controls > button.active {
-  border-radius: var(--md-sys-shape-corner-full);
+  border-radius: var(--np-seg-outer);
   color: var(--md-on-secondary-container);
   background: var(--md-secondary-container);
 }
 .np-secondary-controls > button.active:hover {
   background: color-mix(in srgb, var(--md-on-surface) var(--md-sys-state-hover-state-layer-opacity), var(--md-secondary-container));
 }
+.np-secondary-controls > button.active:not(:disabled):active,
+.np-secondary-controls > button.active:not(:disabled).is-pressed {
+  border-radius: var(--np-seg-active-pressed);
+  background: color-mix(in srgb, var(--md-on-secondary-container) var(--md-sys-state-pressed-state-layer-opacity), var(--md-secondary-container));
+}
 
 .np-secondary-controls > button.liked {
-  border-radius: var(--md-sys-shape-corner-full);
+  border-radius: var(--np-seg-outer);
   color: var(--md-on-error-container);
   background: var(--md-error-container);
 }
 .np-secondary-controls > button.liked:hover {
   background: color-mix(in srgb, var(--md-on-surface) var(--md-sys-state-hover-state-layer-opacity), var(--md-error-container));
 }
+.np-secondary-controls > button.liked:not(:disabled):active,
+.np-secondary-controls > button.liked:not(:disabled).is-pressed {
+  border-radius: var(--np-seg-active-pressed);
+  background: color-mix(in srgb, var(--md-on-error-container) var(--md-sys-state-pressed-state-layer-opacity), var(--md-error-container));
+}
 
-.np-secondary-controls > button .material-symbols-rounded { font-size: 20px; }
+.np-secondary-controls > button .material-symbols-rounded {
+  font-size: 20px;
+  transition: transform var(--motion-spatial-fast);
+}
+.np-secondary-controls > button:not(:disabled):active .material-symbols-rounded,
+.np-secondary-controls > button:not(:disabled).is-pressed .material-symbols-rounded {
+  transform: scale(0.92);
+}
 
 .np-secondary-controls > .np-audio-mode-btn {
   flex: 0 0 auto;
@@ -5119,6 +5183,11 @@ padding: 0;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.5px;
+}
+.np-secondary-controls > .np-audio-mode-btn:not(:disabled):active,
+.np-secondary-controls > .np-audio-mode-btn:not(:disabled).is-pressed {
+  flex-grow: 0;
+  padding: 0 20px;
 }
 .np-audio-mode-label {
   display: inline-block;
@@ -5733,11 +5802,37 @@ select.cmd-text-field__input + .cmd-text-field__label {
   opacity: 0.3;
   cursor: grab;
   padding: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   transition: opacity var(--motion-short) var(--ease-standard);
   -webkit-app-region: no-drag;
 }
 .np-queue-item:hover .np-queue-drag { opacity: 0.7; }
-.np-queue-drag:active { cursor: grabbing; }
+.np-queue-drag:active { cursor: grabbing; opacity: 0.9; }
+@media (pointer: coarse) {
+  .np-queue-item {
+    grid-template-columns: 32px 40px 1fr auto auto;
+    padding-left: 6px;
+  }
+  .np-queue-drag {
+    width: 32px;
+    opacity: 0.65;
+  }
+}
+.np-queue-drag-ghost {
+  position: fixed;
+  z-index: 10060;
+  pointer-events: none;
+  margin: 0 !important;
+  box-sizing: border-box;
+  border-radius: var(--md-sys-shape-corner-medium) !important;
+  background: var(--md-surface-container-highest) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.16);
+  opacity: 0.96 !important;
+  transform: scale(1.02);
+  will-change: transform;
+}
 .np-queue-drag-icon {
   width: 8px;
   height: 14px;
