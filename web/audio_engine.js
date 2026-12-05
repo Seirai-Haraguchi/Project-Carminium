@@ -166,6 +166,9 @@
 
       this._nextWash = null;
 
+      // AutoMix 过渡并联的水洗湿声总线（不改变干声与 EQ 交接）。
+      this._washSend = null;
+
       this._pendingBufferToStreamingCrossfade = false;
 
       this._crossfadePending = false;
@@ -173,6 +176,13 @@
       this._crossfadePendingSince = 0;
 
       this._tempoAdjustActive = 0;
+
+      // 过渡前的变速预滚动：先让退出曲对齐下一首 BPM，再进入交叉淡化。
+      this._tempoStretchedSource = null;
+
+      this._tempoPreRollAdvanceMs = 0;
+
+      this._tempoDiagLogged = false;
 
       this._userRate = 1.0;
 
@@ -873,6 +883,7 @@
       this._currentWash = null;
       this._disposeWash(this._nextWash, null);
       this._nextWash = null;
+      this._disposeWashSend();
 
       this._safeStopSource(this._currentSource);
       this._safeStopSource(this._nextSource);
@@ -917,6 +928,8 @@
       this._crossfadePending = false;
       this._crossfadePendingSince = 0;
       this._tempoAdjustActive = 0;
+      this._tempoStretchedSource = null;
+      this._tempoPreRollAdvanceMs = 0;
       this._clearCrossfadeTracking();
       this._cancelGaplessSchedule();
       this._xfadeAnchor = null;
@@ -968,6 +981,7 @@
       this._currentWash = null;
       this._disposeWash(this._nextWash, null);
       this._nextWash = null;
+      this._disposeWashSend();
 
       var wasCrossfading = this._crossfadeActive;
       this._stopCrossfadeTimer();
@@ -976,6 +990,8 @@
       this._crossfadePending = false;
       this._crossfadePendingSince = 0;
       this._tempoAdjustActive = 0;
+      this._tempoStretchedSource = null;
+      this._tempoPreRollAdvanceMs = 0;
       this._clearCrossfadeTracking();
       this._cancelGaplessSchedule();
       this._xfadeAnchor = null;
@@ -1271,6 +1287,7 @@
 
     startCrossfade() {
       this._cancelGaplessSchedule();
+      this._tempoPreRollAdvanceMs = 0;
       this._lastTransitionExecution = this._transitionPlan
         ? (this._transitionPlan.strategy || 'crossfade') : 'crossfade';
       this._startExpansionEffect();
@@ -1374,6 +1391,212 @@
       }, cfMs + 50);
     }
 
+    /* 只做加速式对齐：任何需要减速的倍率都改成"目标 BPM 的二倍"（ratio / 2），
+     * 并把加速上限限制在 1.8×，避免为了对齐把退出曲拉成 2 倍以上。 */
+    _preferSpeedUpRatio(ratio) {
+      ratio = Number(ratio);
+      if (!(ratio > 0) || !isFinite(ratio)) return 0;
+      if (ratio > 1) ratio /= 2;
+      if (ratio < 1 / 1.8) ratio = 1 / 1.8;
+      return ratio;
+    }
+
+    /* 决定退出曲尾段要对齐到哪个倍率。
+     * 优先用规划器批准的变速计划；如果本次策略本身不变速（结构淡化、安全淡化、
+     * 人声避让等），只要两曲 BPM 配对可信、差异又在质量上限内，也把尾段对齐，
+     * 避免出现"明明 BPM 不同却完全不调"的情况。 */
+    _resolvePitchMatchRatio() {
+      var plan = this._transitionPlan;
+      if (!plan || plan.seamless || plan.gaplessFallback) return 0;
+
+      var planned = plan.tempoProcessor === 'soundtouch-wsola' &&
+        plan.pitchPreservingRequested === true;
+      var ratio = this._preferSpeedUpRatio(plan.bpmTempoAdjust);
+      if (planned && ratio > 0) {
+        var plannedCeiling = Number(plan.stretchQualityCeiling);
+        if (!(plannedCeiling > 0)) plannedCeiling = 0.45;
+        var plannedDiff = Math.abs(ratio - 1);
+        if (plannedDiff < 1e-4 || plannedDiff > plannedCeiling + 1e-6) return 0;
+        return ratio;
+      }
+
+      if (!plan.bpmMatchKnown) return 0;
+      var confA = Number(plan.bpmConfidenceCurrent);
+      var confB = Number(plan.bpmConfidenceNext);
+      if (isFinite(confA) && isFinite(confB) && Math.min(confA, confB) < 0.30) return 0;
+
+      var ceiling = Number(plan.stretchQualityCeiling);
+      if (!(ceiling > 0)) ceiling = 0.45;
+      ratio = this._preferSpeedUpRatio(plan.bpmMatchRatio);
+      if (!(ratio > 0) || !isFinite(ratio)) return 0;
+      var diff = Math.abs(ratio - 1);
+      if (diff < 0.01 || diff > ceiling + 1e-6) return 0;
+      return ratio;
+    }
+
+    /* 在交叉淡化开始前先把退出曲变速：等真正进入淡化时，它已经和下一首同速，
+     * 而不是等到淡化那几秒里才开始"赶"。默认提前 4 小节（3–12 秒）。
+     * 变速后内容位置会领先时间轴，所以把淡化触发点按比例提前/延后，
+     * 保证进入淡化时退出曲刚好落在规划好的退出拍上，节拍相位不丢。 */
+    _maybeStartTempoPreRoll(remainingMs, triggerMs) {
+      if (this._vocalControlEnabled) return;
+      if (!this._currentBuffer || !this._currentSource || !this._currentGain) return;
+      if (this._tempoStretchedSource === this._currentSource) return;
+      if (remainingMs <= triggerMs + 250) {
+        if (!this._tempoDiagLogged) {
+          this._tempoDiagLogged = true;
+          console.warn('[AudioEngine] Tempo pre-roll not started: too late, ratio=' +
+            (this._resolvePitchMatchRatio() || 0) + ', nextReady=' +
+            this._isNextReady(true, !!this._nextIsStreaming));
+        }
+        return;
+      }
+      // 下一首还没准备好时不要提前改动当前曲速度，否则可能白改一整段。
+      if (!this._isNextReady(true, !!this._nextIsStreaming)) return;
+
+      var ratio = this._resolvePitchMatchRatio();
+      if (!ratio) return;
+
+      var plan = this._transitionPlan;
+      var bpm = plan ? Number(plan.bpmCurrent) : 0;
+      var barMs = bpm > 0 ? (60000 / bpm) * 4 : 2000;
+      var preMs = Math.max(3000, Math.min(12000, barMs * 4));
+      if (remainingMs > triggerMs + preMs) return;
+
+      var elapsedMs = Math.max(0, remainingMs - triggerMs);
+      var cfSec = this._getEffectiveCrossfadeMs() / 1000;
+      if (!(cfSec > 0)) return;
+      // 变慢时内容会落后时间轴；确保调整后的触发点仍大于 0，避免淡化永远不触发。
+      var delayMs = elapsedMs * (ratio - 1);
+      if (delayMs > Math.max(0, triggerMs - 800)) return;
+
+      var now = this._ctx.currentTime;
+      // 需要覆盖的"输出时长"是从现在到淡化结束：预滚动段 + 淡化段。
+      // _tryPitchMatchedOutgoingTail 会再乘 tempo 换算成源长度。
+      var coverSec = elapsedMs / 1000 + cfSec;
+      if (!this._tryPitchMatchedOutgoingTail(ratio, coverSec, now)) {
+        if (!this._tempoDiagLogged) {
+          this._tempoDiagLogged = true;
+          console.warn('[AudioEngine] Tempo pre-roll stretch failed: ratio=' + ratio.toFixed(4));
+        }
+        return;
+      }
+
+      // 内容领先时间轴 elapsed*(s-1) 秒；换成时间轴上的提前量就是 elapsed*(1-ratio)。
+      this._tempoPreRollAdvanceMs = elapsedMs * (1 - ratio);
+      console.log('[AudioEngine] Tempo pre-roll: ratio=' + ratio.toFixed(4) +
+        ' pre=' + Math.round(elapsedMs) + 'ms' +
+        ' advance=' + Math.round(this._tempoPreRollAdvanceMs) + 'ms');
+    }
+
+    /* 把退出曲从当前位置到淡化结束的区间做不变调变速（WSOLA）。
+     * ratio = bpmCurrent / bpmNext，把退出曲整体提速 1/ratio 即可对齐。
+     * 既用于淡化开始时的兜底，也用于淡化前的预滚动；只替换退出 deck 的播放源，
+     * 干声增益曲线、EQ 交接和水洗总线都不动。 */
+    _tryPitchMatchedOutgoingTail(ratio, cfSec, now) {
+      var plan = this._transitionPlan;
+      var buf = this._currentBuffer;
+      var gain = this._currentGain;
+      if (!buf || !gain || !(ratio > 0) || !isFinite(ratio)) return false;
+      // 人声分离时主 deck 放的是伴奏 stem，这里不做拉伸，避免混入未处理的完整混音。
+      if (this._vocalStems && this._vocalStems.instrumental) return false;
+      var stretch = (typeof window !== 'undefined') ? window.AutoMixTimeStretch : null;
+      if (!stretch || typeof stretch.stretchInterleaved !== 'function') return false;
+
+      var tempo = 1 / ratio;
+      tempo = Math.max(1, Math.min(1.8, tempo));
+      if (!(Math.abs(tempo - 1) > 1e-4)) return false;
+
+      var channels = buf.numberOfChannels;
+      // 多声道走空间化 worklet，替换源会丢节点引用；这里只处理立体声。
+      if (!(channels > 0) || channels > 2) return false;
+
+      var ctx = this._ctx;
+      var sr = ctx.sampleRate;
+      var userRate = (this._userRate > 0) ? this._userRate : 1;
+      var startSec = Math.max(0, this._tlPositionNow() / 1000);
+      // 需要覆盖整个淡化时长：输出时长 = 源时长 / tempo，再按用户倍速播放。
+      var srcSec = Math.min(buf.duration - startSec - 0.05,
+        cfSec * userRate * tempo + 0.35);
+      if (!(srcSec >= 0.25)) return false;
+
+      var startFrame = Math.floor(startSec * sr);
+      var frames = Math.max(1, Math.floor(srcSec * sr));
+      var interleaved = new Float32Array(frames * channels);
+      for (var c = 0; c < channels; c++) {
+        var data = buf.getChannelData(c);
+        var avail = Math.max(0, Math.min(frames, data.length - startFrame));
+        for (var i = 0; i < avail; i++) interleaved[i * channels + c] = data[startFrame + i];
+      }
+
+      var stretched;
+      try {
+        stretched = stretch.stretchInterleaved(interleaved, channels, tempo);
+      } catch (e) {
+        console.warn('[AudioEngine] WSOLA tail stretch failed:', e && e.message);
+        return false;
+      }
+      var outFrames = Math.floor(stretched.length / channels);
+      if (!(outFrames > 0)) return false;
+
+      var tail = ctx.createBuffer(channels, outFrames, sr);
+      for (var ch = 0; ch < channels; ch++) {
+        var dst = tail.getChannelData(ch);
+        for (var k = 0; k < outFrames; k++) dst[k] = stretched[k * channels + ch];
+      }
+
+      var src = new AudioBufferSourceNode(ctx, { buffer: tail });
+      src.playbackRate.value = userRate;
+      var self = this;
+      var newFade = ctx.createGain();
+      newFade.gain.setValueAtTime(0.0001, now);
+      newFade.gain.linearRampToValueAtTime(1, now + 0.03);
+      this._connectDeckSource(src, newFade, tail);
+      try { newFade.connect(gain); } catch (_) {}
+
+      var old = this._currentSource;
+      this._tempoStretchedSource = src;
+      this._currentSource = src;
+      if (old) {
+        // 30ms 微交叉淡化，避免 WSOLA 拼接点在安静段落出现咔哒声。
+        try {
+          var oldFade = ctx.createGain();
+          oldFade.gain.setValueAtTime(1, now);
+          oldFade.gain.linearRampToValueAtTime(0.0001, now + 0.03);
+          old.disconnect();
+          old.connect(oldFade);
+          oldFade.connect(gain);
+          old.stop(now + 0.04);
+          setTimeout(function () { self._safeDisconnect(oldFade); }, 250);
+        } catch (_) {
+          try { old.stop(now); } catch (__) {}
+        }
+      }
+      src.start(now, 0);
+
+      // 拉伸段覆盖的是退出曲剩余内容；替换主源后必须保留自然结束处理，
+      // 否则淡化被取消时这首歌播完不会自动切下一首。
+      var gen = this._generation;
+      src.onended = () => {
+        if (this._generation !== gen) return;
+        if (this._currentSource !== src) return;
+        if (this._crossfadeActive) return;
+        if (this._gaplessScheduledSource) {
+          this._promoteGaplessScheduled();
+        } else {
+          this._isPlaying = false;
+          if (this.onEnded) this.onEnded();
+        }
+      };
+
+      console.log('[AudioEngine] Pitch-matched outgoing tail: tempo=×' + tempo.toFixed(4),
+        'src=' + Math.round(srcSec * 1000) + 'ms out=' + Math.round(outFrames / sr * 1000) + 'ms',
+        'cover=' + Math.round(cfSec * 1000) + 'ms',
+        'bpm=' + (plan ? plan.bpmCurrent : '?') + '→' + (plan ? plan.bpmNext : '?'),
+        'strategy=' + (plan ? plan.strategy : '?'));
+      return true;
+    }
+
     _startBufferCrossfade() {
       if (!this._currentSource || !this._currentGain || !this._nextBuffer) {
         console.warn('[AudioEngine] _startBufferCrossfade: missing source or buffer');
@@ -1442,9 +1665,16 @@
           ' (cur=' + (this._transitionPlan ? this._transitionPlan.bpmCurrent : '?') +
           ' next=' + (this._transitionPlan ? this._transitionPlan.bpmNext : '?') + ' bpm)');
       } else {
-        if (rawAdjust !== 0 && rawAdjust !== 1.0 && pitchProcessorRequested) {
-          console.warn('[AudioEngine] Pitch-preserving processor unavailable; keeping neutral deck rate');
+        // 不变调变速：只拉伸退出曲尾段，进入曲保持原速。
+        var matchRatio = this._resolvePitchMatchRatio();
+        console.log('[AudioEngine] Tempo match at fade: ratio=' + (matchRatio || 0) +
+          ', preRolled=' + (this._tempoStretchedSource === this._currentSource) +
+          ', buffer=' + !!this._currentBuffer);
+        if (matchRatio && this._tempoStretchedSource !== this._currentSource &&
+          !this._tryPitchMatchedOutgoingTail(matchRatio, cfSec, now)) {
+          console.warn('[AudioEngine] Pitch-preserving stretch unavailable; keeping neutral deck rate');
         }
+        if (this._userRate !== 1.0) nextSrc.playbackRate.value = this._userRate;
         this._tempoAdjustActive = 0;
       }
 
@@ -1549,6 +1779,14 @@
 
       this._attachOutgoingDeck(this._currentGain, now, cfSec);
       this._attachIncomingDeck(this._nextStreamingGain, now, cfSec);
+      // 下一首是流式时不能改它的速度，但退出曲仍是本地 buffer，可以照常拉伸。
+      var matchRatio = this._resolvePitchMatchRatio();
+      console.log('[AudioEngine] Tempo match at fade: ratio=' + (matchRatio || 0) +
+        ', preRolled=' + (this._tempoStretchedSource === this._currentSource) +
+        ', buffer=' + !!this._currentBuffer);
+      if (matchRatio && this._tempoStretchedSource !== this._currentSource) {
+        this._tryPitchMatchedOutgoingTail(matchRatio, cfSec, now);
+      }
 
       if (this._currentGain) {
         this._currentGain.gain.setValueCurveAtTime(fadeOut, now, cfSec);
@@ -1681,11 +1919,14 @@
 
     _attachOutgoingDeck(deckGain, t0, cfSec) {
       var eq = this._planEq();
-      if (eq) return this._engageOutgoingEq(deckGain, t0, cfSec, eq);
+      var chain = null;
+      if (eq) chain = this._engageOutgoingEq(deckGain, t0, cfSec, eq);
       // v2+ 规划器明确给出 eq:null（普通淡化/结构过渡/安全淡化）时必须走
       // deck gain 自身曲线，不能回退到旧 wash，否则声明与听感不一致。
-      if (this._isModelPlan()) return null;
-      return this._engageOutgoingWash(deckGain, t0, cfSec);
+      else if (!this._isModelPlan()) chain = this._engageOutgoingWash(deckGain, t0, cfSec);
+      // AutoMix 计划在干声之外再并联一层水洗湿声；旧 wash 链本身已带滤波/压缩，不重复叠加。
+      if (this._isModelPlan()) this._startWashSend(deckGain, t0, cfSec);
+      return chain;
     }
 
     _attachIncomingDeck(deckGain, t0, cfSec) {
@@ -1698,6 +1939,117 @@
     _isModelPlan() {
       var plan = this._transitionPlan;
       return !!(plan && Number(plan.v) >= 2);
+    }
+
+    /* ---------- 过渡水洗（AutoMix 并联湿声） ----------
+     * 接在出轨 deck gain 之后并联一路湿声总线，干声与 EQ 交接完全不受影响：
+     * 带通 → 短卷积混响 + 短延迟回声 → 轻压缩，在交叉淡化中段推起、结束时收掉。
+     * 听感上是一层被“冲淡”的尾音，而不是把整段声音压扁。
+     */
+    _startWashSend(deckGain, t0, cfSec) {
+      if (!this._ctx || !deckGain) return null;
+      if (!(cfSec >= 0.8)) return null;
+      this._disposeWashSend();
+
+      var ctx = this._ctx;
+      var send = ctx.createGain();
+      send.gain.value = 1;
+
+      var highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 220;
+      highpass.Q.value = 0.7;
+
+      var lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 5800;
+      lowpass.Q.value = 0.6;
+
+      var convolver = ctx.createConvolver();
+      convolver.buffer = this._makeExpansionImpulse(
+        Math.max(0.9, Math.min(1.8, cfSec * 0.5)), ctx.sampleRate);
+
+      var delay = ctx.createDelay(1.0);
+      delay.delayTime.value = Math.max(0.14, Math.min(0.4, cfSec * 0.09));
+      var feedback = ctx.createGain();
+      feedback.gain.value = 0.22;
+
+      var wet = ctx.createGain();
+      wet.gain.value = 0.0001;
+      var echo = ctx.createGain();
+      echo.gain.value = 0.0001;
+
+      var comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -20;
+      comp.knee.value = 12;
+      comp.ratio.value = 2.5;
+      comp.attack.value = 0.012;
+      comp.release.value = 0.28;
+
+      var nodes = [send, highpass, lowpass, convolver, delay, feedback, wet, echo, comp];
+      try {
+        deckGain.connect(send);
+        send.connect(highpass);
+        highpass.connect(lowpass);
+        lowpass.connect(convolver);
+        convolver.connect(wet);
+        lowpass.connect(delay);
+        delay.connect(echo);
+        echo.connect(wet);
+        delay.connect(feedback);
+        feedback.connect(delay);
+        wet.connect(comp);
+        comp.connect(this._effectsInput || this._outputNode);
+      } catch (e) {
+        for (var i = 0; i < nodes.length; i++) this._safeDisconnect(nodes[i]);
+        return null;
+      }
+
+      // 长过渡按比例收敛湿声量，避免十几秒的尾音糊成一片。
+      var peak = this._radicalTransitions ? 0.42 : 0.32;
+      if (cfSec > 10) peak *= 10 / cfSec;
+      var riseEnd = t0 + cfSec * 0.62;
+      var tailEnd = t0 + cfSec + 0.35;
+      // 湿声自己再扫一遍频段：越接近结束越收窄，听感像被水流冲淡。
+      lowpass.frequency.setValueAtTime(9000, t0);
+      lowpass.frequency.exponentialRampToValueAtTime(2200, tailEnd);
+      highpass.frequency.setValueAtTime(140, t0);
+      highpass.frequency.exponentialRampToValueAtTime(380, tailEnd);
+      wet.gain.setValueAtTime(0.0001, t0);
+      wet.gain.exponentialRampToValueAtTime(peak, riseEnd);
+      wet.gain.exponentialRampToValueAtTime(0.0001, tailEnd);
+      echo.gain.setValueAtTime(0.0001, t0);
+      echo.gain.exponentialRampToValueAtTime(peak * 0.5, riseEnd);
+      echo.gain.exponentialRampToValueAtTime(0.0001, tailEnd);
+
+      var self = this;
+      var handle = {
+        nodes: nodes,
+        timer: setTimeout(function () {
+          self._disposeWashSendHandle(handle);
+        }, Math.ceil((cfSec + 2.0) * 1000)),
+      };
+      this._washSend = handle;
+      console.log('[AudioEngine] Transition wash send engaged:', Math.round(cfSec * 1000) + 'ms',
+        'peak=' + peak.toFixed(2));
+      return handle;
+    }
+
+    _disposeWashSend() {
+      var handle = this._washSend;
+      if (!handle) return;
+      this._washSend = null;
+      this._disposeWashSendHandle(handle);
+    }
+
+    _disposeWashSendHandle(handle) {
+      if (!handle) return;
+      if (handle.timer) {
+        clearTimeout(handle.timer);
+        handle.timer = null;
+      }
+      for (var i = 0; i < handle.nodes.length; i++) this._safeDisconnect(handle.nodes[i]);
+      if (this._washSend === handle) this._washSend = null;
     }
 
     _createWashChain(role, deckGain) {
@@ -1941,6 +2293,8 @@
         console.log('[AudioEngine] Tempo ramp-back:', tempoAdj.toFixed(4), '→ user rate over', rampSec, 's');
       }
       this._tempoAdjustActive = 0;
+      this._tempoStretchedSource = null;
+      this._tempoPreRollAdvanceMs = 0;
 
       console.log('[AudioEngine] Crossfade complete, seekOffset:', this._seekOffsetMs,
         'pos:', Math.round(this.getCurrentPositionMs()));
@@ -2857,6 +3211,8 @@
 
     setTransitionPlan(plan) {
       this._transitionPlan = plan || null;
+      if (!plan) this._tempoPreRollAdvanceMs = 0;
+      this._tempoDiagLogged = false;
       // 旧计划可能已经排好无缝衔接；计划变化时一律先撤销，再按新计划决定。
       this._cancelGaplessSchedule();
       this._lastTransitionExecution = '';
@@ -2873,6 +3229,8 @@
         console.log('[AudioEngine] Transition plan set: start=' + plan.transitionStartMs +
           'ms, duration=' + plan.crossfadeDurationMs + 'ms, nextOffset=' + plan.nextStartOffsetMs +
           'ms, source=' + plan.source + ', confidence=' + plan.confidence +
+          ', bpmMatch=' + (plan.bpmMatchKnown ? plan.bpmMatchRatio : 'n/a') +
+          ', tempoAdjust=' + plan.bpmTempoAdjust +
           ', curves precomputed=' + (this._cachedCrossfadeCurves ? cfMs + 'ms' : 'no'));
       } else {
         console.log('[AudioEngine] Transition plan cleared (fallback to fixed duration), curves precomputed=' + (this._cachedCrossfadeCurves ? cfMs + 'ms' : 'no'));
@@ -3087,13 +3445,16 @@
       var adjust = this._transitionPlan.bpmTempoAdjust;
       if (typeof adjust !== 'number' || !isFinite(adjust) || adjust <= 0) return 1.0;
 
-      if (adjust < 0.85) adjust = 0.85;
+      // 只允许"维持原速或加速"，不做任何减速式对齐。
+      if (adjust <= 1) return 1.0;
       if (adjust > 1.15) adjust = 1.15;
       return adjust;
     }
 
     clearNextState() {
       this._stopExpansionEffect();
+
+      this._tempoPreRollAdvanceMs = 0;
 
       this._disposeWash(this._nextWash, null);
       this._nextWash = null;
@@ -3381,9 +3742,13 @@
         triggerMs = this._crossfadeDurationMs;
       }
 
-      if (triggerMs <= 0 || remainingMs > triggerMs + 250) {
-        return;
-      }
+      if (triggerMs <= 0) return;
+
+      // 淡化前先做变速预滚动，让退出曲提前对齐下一首 BPM。
+      this._maybeStartTempoPreRoll(remainingMs, triggerMs);
+
+      var fireRemainingMs = triggerMs + 250 + (this._tempoPreRollAdvanceMs || 0);
+      if (remainingMs > fireRemainingMs) return;
 
       var isBufferMode = !!this._currentBuffer;
       var isStreamingMode = !isBufferMode && !!this._currentStreamingNode;

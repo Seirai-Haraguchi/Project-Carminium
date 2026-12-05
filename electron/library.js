@@ -2145,6 +2145,192 @@ tryAlter('ALTER TABLE tracks ADD COLUMN genre TEXT');
   }
 
 
+  /**
+   * 年度周报：按本地时间自然年聚合播放历史。
+   * play_history 只保留最近 500 条（见 addPlayHistory），所以这里统计的是
+   * 仍留在历史窗口内的播放；external_plays 不在统计口径内。
+   */
+  getYearlyReport(year) {
+    const db = this._db;
+    const y = parseInt(year, 10) || new Date().getFullYear();
+    const start = Math.floor(new Date(y, 0, 1, 0, 0, 0, 0).getTime() / 1000);
+    const end = Math.floor(new Date(y + 1, 0, 1, 0, 0, 0, 0).getTime() / 1000);
+    const range = 'h.played_at >= ? AND h.played_at < ?';
+    const args = [start, end];
+
+    const totalPlays = db.prepare(
+      `SELECT COUNT(*) AS c FROM play_history h WHERE ${range}`
+    ).get(...args).c;
+
+    const totals = db.prepare(
+      `SELECT COUNT(DISTINCT h.track_id) AS tracks,
+              COALESCE(SUM(t.duration_ms), 0) AS duration,
+              COUNT(DISTINCT CASE WHEN t.artist IS NOT NULL AND t.artist != '' THEN t.artist END) AS artists,
+              COUNT(DISTINCT CASE WHEN t.album IS NOT NULL AND t.album != ''
+                                  THEN t.album || char(0) || COALESCE(t.album_artist, t.artist, '') END) AS albums,
+              COUNT(DISTINCT CASE WHEN t.genre IS NOT NULL AND t.genre != '' THEN t.genre END) AS genres
+       FROM play_history h JOIN tracks t ON t.id = h.track_id
+       WHERE ${range}`
+    ).get(...args);
+
+    const topArtists = db.prepare(
+      `SELECT t.artist AS name,
+              COUNT(*) AS play_count,
+              COUNT(DISTINCT t.id) AS track_count,
+              COALESCE(SUM(t.duration_ms), 0) AS duration_ms,
+              MAX(CASE WHEN t.has_cover = 1 THEN t.id END) AS cover_track_id
+       FROM play_history h JOIN tracks t ON t.id = h.track_id
+       WHERE ${range} AND t.artist IS NOT NULL AND t.artist != ''
+       GROUP BY t.artist ORDER BY play_count DESC LIMIT 5`
+    ).all(...args);
+
+    const topAlbums = db.prepare(
+      `SELECT t.album AS name,
+              COALESCE(NULLIF(t.album_artist, ''), t.artist, '') AS artist,
+              COUNT(*) AS play_count,
+              COUNT(DISTINCT t.id) AS track_count,
+              COALESCE(SUM(t.duration_ms), 0) AS duration_ms,
+              MAX(CASE WHEN t.has_cover = 1 THEN t.id END) AS cover_track_id
+       FROM play_history h JOIN tracks t ON t.id = h.track_id
+       WHERE ${range} AND t.album IS NOT NULL AND t.album != ''
+       GROUP BY t.album, COALESCE(NULLIF(t.album_artist, ''), t.artist, '')
+       ORDER BY play_count DESC LIMIT 5`
+    ).all(...args);
+
+    const trackRows = this._dedupeTracks(db.prepare(
+      `SELECT t.*, COUNT(*) AS play_count
+       FROM play_history h JOIN tracks t ON t.id = h.track_id
+       WHERE ${range}
+       GROUP BY t.id
+       ORDER BY play_count DESC, MAX(h.played_at) DESC`
+    ).all(...args));
+    // 年度歌单收录这一年听过的全部曲目；页面榜单只展示前 10。
+    const recapTrackIds = trackRows.map(t => t.id);
+    const topTracks = trackRows.slice(0, 10);
+    for (const t of topTracks) this._decorateTrack(t);
+
+    const topGenres = db.prepare(
+      `SELECT t.genre AS name, COUNT(*) AS play_count
+       FROM play_history h JOIN tracks t ON t.id = h.track_id
+       WHERE ${range} AND t.genre IS NOT NULL AND t.genre != ''
+       GROUP BY t.genre ORDER BY play_count DESC LIMIT 5`
+    ).all(...args);
+
+    // 页脚「音乐回忆」下方的艺人摘要，条数比榜单多一点。
+    const recapArtists = db.prepare(
+      `SELECT t.artist AS name
+       FROM play_history h JOIN tracks t ON t.id = h.track_id
+       WHERE ${range} AND t.artist IS NOT NULL AND t.artist != ''
+       GROUP BY t.artist ORDER BY COUNT(*) DESC LIMIT 8`
+    ).all(...args).map((row) => row.name);
+
+    // 每月播放最多的艺人，用于年度短片的「每月最爱艺人」页。
+    const monthlyArtists = db.prepare(
+      `SELECT month, name, cover_track_id
+       FROM (
+         SELECT CAST(strftime('%m', h.played_at, 'unixepoch', 'localtime') AS INTEGER) AS month,
+                t.artist AS name,
+                MAX(CASE WHEN t.has_cover = 1 THEN t.id END) AS cover_track_id,
+                ROW_NUMBER() OVER (
+                  PARTITION BY CAST(strftime('%m', h.played_at, 'unixepoch', 'localtime') AS INTEGER)
+                  ORDER BY COUNT(*) DESC, MAX(h.played_at) DESC
+                ) AS rn
+         FROM play_history h JOIN tracks t ON t.id = h.track_id
+         WHERE ${range} AND t.artist IS NOT NULL AND t.artist != ''
+         GROUP BY month, t.artist
+       )
+       WHERE rn = 1
+       ORDER BY month`
+    ).all(...args);
+
+    // 短片每一幕的配乐：取该幕对应艺人/专辑/月份里播放最多的一首。
+    // 只取榜单前 5 的艺人/专辑与 12 个月，避免把整年的曲目都带进渲染进程。
+    const artistBgmRows = this._dedupeTracks(db.prepare(
+      `SELECT * FROM (
+         SELECT t.*, COUNT(*) AS play_count,
+                ROW_NUMBER() OVER (
+                  PARTITION BY t.artist
+                  ORDER BY COUNT(*) DESC, MAX(h.played_at) DESC
+                ) AS rn
+         FROM play_history h JOIN tracks t ON t.id = h.track_id
+         WHERE ${range} AND t.artist IS NOT NULL AND t.artist != ''
+         GROUP BY t.artist, t.id
+       ) WHERE rn = 1`
+    ).all(...args));
+    const albumBgmRows = this._dedupeTracks(db.prepare(
+      `SELECT * FROM (
+         SELECT t.*, COUNT(*) AS play_count,
+                ROW_NUMBER() OVER (
+                  PARTITION BY t.album, COALESCE(NULLIF(t.album_artist, ''), t.artist, '')
+                  ORDER BY COUNT(*) DESC, MAX(h.played_at) DESC
+                ) AS rn
+         FROM play_history h JOIN tracks t ON t.id = h.track_id
+         WHERE ${range} AND t.album IS NOT NULL AND t.album != ''
+         GROUP BY t.album, COALESCE(NULLIF(t.album_artist, ''), t.artist, ''), t.id
+       ) WHERE rn = 1`
+    ).all(...args));
+    const monthBgmRows = this._dedupeTracks(db.prepare(
+      `SELECT * FROM (
+         SELECT x.*, ROW_NUMBER() OVER (
+                  PARTITION BY x.month
+                  ORDER BY x.play_count DESC, x.last_played DESC
+                ) AS rn
+         FROM (
+           SELECT t.*,
+                  CAST(strftime('%m', h.played_at, 'unixepoch', 'localtime') AS INTEGER) AS month,
+                  COUNT(*) AS play_count,
+                  MAX(h.played_at) AS last_played
+           FROM play_history h JOIN tracks t ON t.id = h.track_id
+           WHERE ${range}
+           GROUP BY month, t.id
+         ) x
+       ) WHERE rn = 1
+       ORDER BY month`
+    ).all(...args));
+
+    const topArtistNames = new Set(topArtists.map((a) => a.name));
+    const topAlbumKeys = new Set(topAlbums.map((a) => a.name + '\u0000' + a.artist));
+    const bgmArtists = artistBgmRows
+      .filter((t) => topArtistNames.has(t.artist))
+      .map((t) => {
+        this._decorateTrack(t);
+        return { name: t.artist, track: t };
+      });
+    const bgmAlbums = albumBgmRows
+      .filter((t) => topAlbumKeys.has(t.album + '\u0000' + (t.album_artist || t.artist || '')))
+      .map((t) => {
+        this._decorateTrack(t);
+        return { name: t.album, artist: t.album_artist || t.artist || '', track: t };
+      });
+    const bgmMonths = monthBgmRows.map((t) => {
+      this._decorateTrack(t);
+      return { month: t.month, track: t };
+    });
+
+    return {
+      year: y,
+      totalPlays,
+      totalDurationMs: totals ? totals.duration : 0,
+      uniqueTracks: totals ? totals.tracks : 0,
+      uniqueArtists: totals ? totals.artists : 0,
+      uniqueAlbums: totals ? totals.albums : 0,
+      uniqueGenres: totals ? totals.genres : 0,
+      topArtists,
+      topAlbums,
+      topTracks,
+      topGenres,
+      recapTrackIds,
+      recapArtists,
+      monthlyArtists,
+      bgmTracks: {
+        artists: bgmArtists,
+        albums: bgmAlbums,
+        months: bgmMonths,
+      },
+    };
+  }
+
+
   getPlayStats() {
     const db = this._db;
 
@@ -2492,6 +2678,41 @@ tryAlter('ALTER TABLE tracks ADD COLUMN genre TEXT');
       'UPDATE playlists SET updated_at=? WHERE id=?'
     ).run(Date.now() / 1000, playlistId);
     return added;
+  }
+
+  /**
+   * 年度周报底部「音乐回忆」入口：按名称复用本地歌单。
+   * 歌单不存在时创建；已存在时补入尚未收录的年度曲目，
+   * 这样往年只有前 10 首的旧歌单也会自动补齐成完整歌单。
+   */
+  ensureRecapPlaylist(name, trackIds) {
+    const trimmed = String(name == null ? '' : name).trim();
+    if (!trimmed) return null;
+
+    const ids = Array.isArray(trackIds) ? trackIds : [];
+    let playlist = this._db.prepare(
+      `SELECT id, name, created_at, updated_at FROM playlists
+       WHERE name = ? AND COALESCE(source, 'local') = 'local'
+       ORDER BY id LIMIT 1`
+    ).get(trimmed);
+    let created = false;
+    if (!playlist) {
+      playlist = this.createPlaylist(trimmed);
+      created = true;
+    }
+
+    const existingIds = new Set(
+      this._db.prepare('SELECT track_id FROM playlist_tracks WHERE playlist_id = ?')
+        .all(playlist.id)
+        .map((row) => row.track_id)
+    );
+    const missing = ids.filter((id) => !existingIds.has(id));
+    const added = this.addTracksToPlaylist(playlist.id, missing);
+
+    const count = this._db.prepare(
+      'SELECT COUNT(*) AS c FROM playlist_tracks WHERE playlist_id = ?'
+    ).get(playlist.id).c;
+    return Object.assign({}, playlist, { track_count: count, created, added });
   }
 
   removeFromPlaylist(playlistId, trackId) {

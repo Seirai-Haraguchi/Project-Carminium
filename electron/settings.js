@@ -17,6 +17,10 @@ const DEFAULTS = {
   wasapi_exclusive: false,
   automix: false,
   radical_transitions: false,
+  // AutoMix 行为自定义：分别控制专辑连续曲无缝、变速对齐、自动查找过渡点。
+  automix_album_gapless: true,
+  automix_tempo_match: true,
+  automix_auto_transition: true,
   lyrics_progressive_blur: false,
   lyrics_center: false,
   lyrics_font_size: 16,
@@ -26,6 +30,8 @@ const DEFAULTS = {
   lyrics_credit_filters: '作词,作曲,编曲,和声,对唱,配唱制作人,钢琴,吉他,鼓,贝斯,制作人,制作,混音,混音师,混音室,母带,录音,录音师,录音室,监制,策划,发行,词曲,填词,谱曲,OP,ED,SP',
   resume_playback: false,
   circular_cover: false,
+  // 歌曲信息与专辑图的上下顺序：'below_cover' = 专辑图在上（默认），'above_cover' = 歌曲信息在上
+  np_info_position: 'below_cover',
   wave_progress: true,
   video_background: false,
   ui_font: '',

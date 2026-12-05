@@ -1289,23 +1289,36 @@ body.nav-wide .nav-label {
   50%       { opacity: 0.6; transform: scale(0.95); }
 }
 
+/* 页面过渡按 M3 Expressive 重做。进场：空间弹簧（默认档，带轻微过冲）上滑
+   + 减速渐显；出场：加速曲线快速上滑淡出让位 —— 出场比进场短，「出快进慢」
+   是 M3E 的基本节奏。旧版的 blur 运镜不在 M3E 运动规范里，去掉。 */
 .page-enter {
-  animation: page-in var(--motion-medium) var(--ease-decel);
+  animation:
+    page-in-transform var(--motion-spatial-default),
+    page-in-fade var(--motion-long) var(--ease-decel);
 }
-@keyframes page-in {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-    filter: blur(6px);
-  }
-  55% {
-    filter: blur(1.5px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-    filter: blur(0);
-  }
+@keyframes page-in-transform {
+  from { transform: translateY(24px) scale(0.98); }
+  to   { transform: translateY(0)    scale(1); }
+}
+@keyframes page-in-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.page-exit {
+  pointer-events: none;
+  animation:
+    page-out-transform var(--motion-short) var(--ease-accel) forwards,
+    page-out-fade var(--motion-short) var(--ease-accel) forwards;
+}
+@keyframes page-out-transform {
+  to { transform: translateY(-16px) scale(0.99); }
+}
+@keyframes page-out-fade {
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-enter, .page-exit { animation: none; }
 }
 
 .page-header {
@@ -2759,7 +2772,7 @@ z-index: 1;
   bottom: 8px;
   left: 8px;
   right: 8px;
-  height: 64px;
+  height: 92px;
 
   background: color-mix(in srgb, var(--md-surface-container-low) 88%, transparent);
   backdrop-filter: blur(20px);
@@ -2769,9 +2782,10 @@ z-index: 1;
   box-shadow: none;
   overflow: hidden;
   display: flex;
-  align-items: center;
-  padding: 0 16px;
-  gap: 16px;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  gap: 0;
   z-index: 50;
   transition: transform var(--motion-medium) var(--ease-standard);
 }
@@ -2805,7 +2819,7 @@ z-index: 1;
 
 @media (min-width: 601px) {
   body.player-collapsed .nav-drawer {
-    height: calc(100% - 84px);
+    height: calc(100% - 112px);
   }
 }
 .mini-player-cover {
@@ -2839,15 +2853,6 @@ z-index: 1;
 
   transition: max-width 320ms var(--ease-standard);
 }
-.mini-player.mini-lrc-wide .mini-player-left {
-  max-width: 124px;
-}
-.mini-player.mini-lrc-wide .mini-player-info {
-  opacity: 0;
-}
-.mini-player.mini-lrc-wide .mini-player-progress-inline.lrc-mode:not(:hover) {
-  max-width: 62%;
-}
 .mini-player-info {
   flex: 1 1 0;
   min-width: 0;
@@ -2875,14 +2880,15 @@ z-index: 1;
   text-overflow: ellipsis;
   margin-top: 1px;
 }
+/* 顶部进度行：左时间 — 进度条 — 右时间 */
 .mini-player-progress-inline {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: 0 1 44%;
-  min-width: 200px;
-  max-width: 560px;
-  justify-content: center;
+  flex: 0 0 auto;
+  width: 100%;
+  height: 30px;
+  padding: 6px 18px 0;
 }
 .mini-time {
   font-size: 12px;
@@ -2899,9 +2905,6 @@ z-index: 1;
   width: 36px;
   overflow: hidden;
   white-space: nowrap;
-  transition: width 260ms var(--ease-standard),
-              margin-right 260ms var(--ease-standard),
-              opacity 200ms var(--ease-standard);
 }
 .mini-time-dur .mini-time-joined { display: none; }
 .mini-time-joined {
@@ -2909,16 +2912,20 @@ z-index: 1;
   white-space: nowrap;
 }
 .mini-time-sep { opacity: 0.45; }
-.mini-player-progress-inline.lrc-mode:not(:hover) .mini-time-cur {
-  width: 0;
+
+.mini-progress-slot {
+  position: relative;
+  flex: 1 1 auto;
   min-width: 0;
-  opacity: 0;
-  margin-right: -10px;
+  height: 24px;
+  display: flex;
+  align-items: center;
 }
-.mini-player-progress-inline.lrc-mode:not(:hover) .mini-time-dur .mini-time-rem { display: none; }
-.mini-player-progress-inline.lrc-mode:not(:hover) .mini-time-dur .mini-time-joined {
-  display: inline-flex;
-  align-items: baseline;
+.mini-progress-slot .mini-progress-bar {
+  flex: none;
+  width: 100%;
+  height: 24px;
+  margin-bottom: 0;
 }
 .mini-progress-bar {
   margin-bottom: 0;
@@ -2926,93 +2933,80 @@ z-index: 1;
   min-width: 0;
 }
 
-.mini-progress-slot {
-  position: relative;
+/* 主行：左信息 / 中播放控制（歌词悬停切换）/ 右自定义功能区 + 展开 */
+.mini-player-main {
   flex: 1 1 auto;
-  min-width: 0;
-  height: 42px;
+  min-height: 0;
   display: flex;
   align-items: center;
-
-  transition: width 300ms var(--ease-standard),
-              margin 300ms var(--ease-standard);
+  gap: 16px;
+  padding: 0 16px;
 }
-
-.mini-player-progress-inline.lrc-mode:not(:hover) {
-  flex: 0 1 auto;
-  width: max-content;
-  min-width: 0;
-  max-width: 54%;
-}
-.mini-player-progress-inline.lrc-mode:not(:hover) .mini-progress-slot {
-  flex: 0 1 auto;
-
-  width: var(--mini-lrc-w, max-content);
-  max-width: 100%;
-  min-width: 0;
-
-  margin: 0 14px;
-}
-.mini-player-progress-inline.lrc-mode:not(:hover) .mini-progress-slot .mini-progress-bar {
-  position: absolute;
-  inset: 0;
-  width: auto;
-}
-.mini-player-progress-inline.lrc-mode:not(:hover) .mini-lrc {
+.mini-player-center {
   position: relative;
-
+  flex: 0 1 34%;
+  min-width: 220px;
+  max-width: 520px;
+  height: 48px;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: max-content;
-  max-width: 100%;
-  height: 42px;
 }
-.mini-player-progress-inline.lrc-mode:not(:hover) .mini-lrc .mini-lrc-swap.is-in {
-  position: relative;
-  inset: auto;
-  width: max-content;
-  max-width: 100%;
-  padding: 0 2px;
-}
-.mini-progress-slot .mini-progress-bar {
-  flex: none;
-  width: 100%;
-  margin-bottom: 0;
-  transform-origin: 50% 50%;
-
-  transition: opacity var(--motion-effects-fast),
-              transform var(--motion-spatial-fast);
-}
-.mini-progress-slot.has-lyric .mini-lrc {
-  opacity: 1;
-  transform: none;
-}
-.mini-progress-slot.has-lyric .mini-progress-bar {
-  opacity: 0;
-  transform: scaleX(0.9);
-  pointer-events: none;
-}
-.mini-progress-slot.has-lyric:hover .mini-lrc {
-  opacity: 0;
-  transform: translateX(8px);
-}
-.mini-progress-slot.has-lyric:hover .mini-progress-bar {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
+.mini-player-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: flex-end;
 }
 
-.mini-lrc {
+/* 自定义功能区：紧凑版，复用正在播放页的按钮样式 */
+.mini-player .mini-secondary-controls {
+  --np-seg-height: 40px;
+  margin: 0;
+  gap: 2px;
+  flex: 0 0 auto;
+  align-items: center;
+}
+.mini-player .mini-secondary-controls > button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding: 0 10px;
+}
+.mini-player .mini-secondary-controls > .np-audio-mode-btn {
+  min-width: 52px;
+  padding: 0 12px;
+}
+.mini-player .mini-secondary-controls > button .material-symbols-rounded { font-size: 19px; }
+
+/* 中间歌词与播放按钮互斥：有歌词时显示歌词，鼠标移入换成播放按钮 */
+.mini-player-center .mini-lrc {
   position: absolute;
   inset: 0;
+  height: auto;
   overflow: hidden;
   pointer-events: none;
   opacity: 0;
-  transform: translateX(8px);
-  transition: opacity var(--motion-effects-fast),
-              transform var(--motion-spatial-fast);
   contain: layout paint;
+  transition: opacity var(--motion-effects-fast);
+}
+.mini-player-center .mini-player-controls {
+  transition: opacity var(--motion-effects-fast);
+}
+.mini-player-center.has-lyric .mini-player-controls {
+  opacity: 0;
+  pointer-events: none;
+}
+.mini-player-center.has-lyric .mini-lrc {
+  opacity: 1;
+}
+.mini-player-center:hover .mini-player-controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+.mini-player-center:hover .mini-lrc {
+  opacity: 0;
 }
 .mini-lrc-swap {
   position: absolute;
@@ -3137,9 +3131,9 @@ z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 4px;
-  flex: 1 1 0;
-  justify-content: flex-end;
+  padding: 0;
+  flex: 0 0 auto;
+  justify-content: center;
 }
 .mini-btn {
   width: 40px;
@@ -3205,6 +3199,7 @@ z-index: 1;
 .mini-btn-expand {
   width: 40px;
   height: 40px;
+  flex: 0 0 auto;
   border-radius: var(--shape-full);
   background: var(--md-surface-container-high);
   color: var(--md-on-surface);
@@ -3228,7 +3223,7 @@ body.player-collapsed .app-shell {
 }
 body.player-collapsed .content-pane {
   padding-bottom: 0;
-  margin-bottom: 80px;
+  margin-bottom: 108px;
 
   margin-right: 8px;
 }
@@ -3687,6 +3682,18 @@ padding: 0;
   padding: 0;
 }
 
+/* 歌曲信息在专辑图上方：靠 order 重排，DOM 与事件绑定保持不变 */
+.np-panel--info.np-info-first > .np-info {
+  order: 1;
+  padding-top: 8px;
+}
+.np-panel--info.np-info-first > .np-cover-wrap {
+  order: 2;
+}
+.np-panel--info.np-info-first > .np-progress-wrap {
+  order: 3;
+}
+
 /* 队列栏比内容页窄，左右用 16（＝ fullscreen 下 .np-pivot 的 margin）。
    inset 由容器自己给；虚拟行的 2px 缝交给 .vl-queue-row-wrapper，
    不再往 spacer 上叠 padding（会挤掉最后一行）。 */
@@ -3856,7 +3863,7 @@ padding: 0;
 }
 .np-lyrics-line .np-lyrics-romaji {
   display: block;
-  font-size: 12px;
+  font-size: 0.52em;
   font-weight: 400;
   font-variation-settings: 'wght' 400, 'GRAD' 0, 'opsz' 12;
   color: var(--md-on-surface-variant);
@@ -3877,9 +3884,9 @@ padding: 0;
 }
 .np-lyrics-line .np-lyrics-trans {
   display: block;
-  font-size: 13px;
-  font-weight: 400;
-  font-variation-settings: 'wght' 400, 'GRAD' 0, 'opsz' 14;
+  font-size: 0.56em;
+  font-weight: 500;
+  font-variation-settings: 'wght' 500, 'GRAD' 0, 'opsz' 14;
   color: var(--md-on-surface-variant);
   opacity: 0.55;
   margin-top: 1px;
@@ -8308,7 +8315,7 @@ body.settings-active .now-playing-pane {
   display: none;
 }
 body.settings-active .content-pane {
-  margin-bottom: 80px;
+  margin-bottom: 108px;
 }
 body.settings-active .mini-player {
   display: flex;
@@ -9046,6 +9053,1062 @@ body.window-fullscreen.np-fullscreen .now-playing-pane.fullscreen {
 .ym-section { margin-top: 24px; }
 .ym-section:first-of-type { margin-top: 8px; }
 
+/* ===== 年度回顾横幅 =====
+   标题居中，四周散布 Material Shapes。底色用 primary-container →
+   tertiary-container 的色调渐变，不另造一套颜色。 */
+.yr-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(100% - var(--ym-gutter) * 2);
+  height: clamp(140px, 21cqw, 188px);
+  margin: 0 var(--ym-gutter) 4px;
+  padding: 0;
+  border: none;
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  background-color: var(--md-primary-container);
+  background-image:
+    radial-gradient(130% 170% at 88% -10%,
+      color-mix(in srgb, var(--md-tertiary-container) 88%, transparent) 0%,
+      transparent 62%),
+    linear-gradient(118deg,
+      var(--md-primary-container) 0%,
+      color-mix(in srgb, var(--md-tertiary-container) 55%, var(--md-primary-container)) 100%);
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 点击态层：M3 的状态层叠在形状之上、标题之下。 */
+.yr-banner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--md-on-primary-container);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-effects-fast);
+}
+.yr-banner:hover::after { opacity: 0.06; }
+.yr-banner:active::after { opacity: 0.1; }
+.yr-banner:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 3px;
+}
+
+.yr-shapes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.yr-shape {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--s);
+  height: var(--s);
+  fill: currentColor;
+  color: var(--md-on-primary-container);
+  opacity: var(--o, .3);
+  transform: translate(-50%, -50%) rotate(var(--r, 0deg));
+}
+
+.yr-banner-title {
+  position: relative;
+  z-index: 1;
+  font-size: clamp(28px, 4.6cqw, 44px);
+  font-weight: var(--md-sys-typescale-emphasized-headline-font-weight);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  text-align: center;
+  color: var(--md-on-primary-container);
+  user-select: none;
+}
+
+@container ympage (max-width: 560px) {
+  .yr-banner { height: 136px; }
+  .yr-banner-title { font-size: 26px; }
+  .yr-shape:nth-child(3),
+  .yr-shape:nth-child(5),
+  .yr-shape:nth-child(8),
+  .yr-shape:nth-child(10),
+  .yr-shape:nth-child(12) { display: none; }
+}
+
+/* ===== 年度周报 =====
+   参考 Apple Music Replay 的信息层次：渐变 Hero → 常听艺人 → 双列歌曲榜 →
+   专辑网格 → 流派排行 → 数据卡片 → 巨型年份页脚。
+   颜色全部取自 M3 主题变量，不另造色板；卡片与统计项复用站内组件。 */
+.yr-page {
+  container-type: inline-size;
+  container-name: yrpage;
+}
+
+.yr-report-body {
+  padding: 4px 0 40px;
+}
+
+.yr-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 96px 24px;
+  color: var(--md-on-surface-variant);
+  font-size: 13px;
+}
+.yr-loading .material-symbols-rounded {
+  font-size: 32px;
+  animation: spin 1s linear infinite;
+}
+
+/* —— Hero：与主页同一套 Resonance 横幅 —— */
+/* 主页的 .yr-banner 依赖 .ym-page 提供的 gutter，这里补上同样的值。 */
+.yr-report-body > .yr-banner {
+  --ym-gutter: 28px;
+}
+
+.yr-section { margin-top: 30px; }
+
+/* 宽屏双列：同一个列表切成两列；窄屏恢复 flex 单列后是连贯的一整条。 */
+@container yrpage (min-width: 761px) {
+  .yr-list-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(var(--yr-rows, 1), auto);
+    grid-auto-flow: column;
+    column-gap: 12px;
+  }
+  .yr-list-grid:has(> :only-child) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* 网格中每行都是独立卡片，统一用 item 圆角，避免首尾大圆角错位 */
+  .yr-list-grid > .track-row,
+  .yr-list-grid > .artist-row,
+  .yr-list-grid > .settings-row {
+    --_seg-top: var(--md-comp-seglist-item-shape);
+    --_seg-bottom: var(--md-comp-seglist-item-shape);
+  }
+}
+
+/* —— 常听艺人：复用 .artist-list / .artist-row，名次用 .track-num —— */
+.yr-artist-list .artist-row:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
+}
+
+/* —— 最常听歌曲：复用 .track-list / .track-row（App.utils.trackRow） —— */
+
+/* 封面兜底层：图片加载失败时露出底色 + 首字母 */
+.yr-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* —— 最常听专辑：复用 .album-card / .album-cover 组件 —— */
+.yr-album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  gap: 16px;
+  padding: 0 28px;
+}
+.yr-album:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
+}
+.yr-album .album-cover img { position: relative; z-index: 1; }
+.yr-album .album-cover-letter { font-size: 44px; }
+
+/* —— 年度流派：复用 .md-seglist / .settings-row + 现有进度条 —— */
+.yr-genre-list {
+  margin-inline: var(--track-list-inset);
+}
+.yr-genre-list .settings-row-icon {
+  font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+.yr-genre-bar {
+  margin-top: 8px;
+}
+
+/* —— 年度数据：复用 .ym-stat-card —— */
+.yr-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0 28px;
+}
+
+/* —— 巨型年份页脚 —— */
+.yr-footer {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: clamp(260px, 38cqw, 420px);
+  margin: 30px 28px 0;
+  padding: 28px 32px 22px;
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  background-color: var(--md-primary-container);
+  background-image:
+    radial-gradient(120% 180% at 100% 0%,
+      color-mix(in srgb, var(--md-tertiary-container) 80%, transparent) 0%,
+      transparent 62%),
+    linear-gradient(118deg,
+      var(--md-primary-container) 0%,
+      color-mix(in srgb, var(--md-tertiary-container) 60%, var(--md-primary-container)) 100%);
+  color: var(--md-on-primary-container);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.yr-footer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--md-on-primary-container);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-effects-fast);
+}
+.yr-footer:hover::after { opacity: 0.05; }
+.yr-footer:active::after { opacity: 0.1; }
+.yr-footer:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 3px;
+}
+.yr-footer-title {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  font-size: clamp(26px, 4cqw, 48px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.yr-footer-year {
+  position: absolute;
+  right: 14px;
+  bottom: 6px;
+  z-index: 0;
+  font-size: clamp(150px, 32cqw, 340px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  background-image: linear-gradient(180deg,
+    color-mix(in srgb, var(--md-on-primary-container) 55%, transparent) 0%,
+    color-mix(in srgb, var(--md-on-primary-container) 26%, transparent) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  user-select: none;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.yr-footer-apos {
+  display: inline-block;
+  margin-right: -0.12em;
+}
+.yr-footer-artists {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  text-align: center;
+  opacity: 0.62;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* —— 年度回忆短片（M3 Expressive 叙事卡） —— */
+body.yr-replay-open { overflow: hidden; }
+
+.yr-replay {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(18px);
+  color: var(--md-on-surface);
+  animation: yr-replay-in var(--motion-effects-default) both;
+}
+@keyframes yr-replay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.yr-replay-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.yr-replay-card {
+  --rp-bg: var(--md-surface-container-low);
+  --rp-on: var(--md-on-surface);
+  --rp-accent: var(--md-primary);
+  --rp-accent-on: var(--md-on-primary);
+  --rp-muted: color-mix(in srgb, var(--rp-on) 70%, transparent);
+  --rp-field: var(--md-surface-container-high);
+  --rp-line: color-mix(in srgb, var(--rp-on) 12%, transparent);
+  position: relative;
+  width: min(392px, 88vw, calc(84vh * 0.5625));
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  background: var(--rp-bg);
+  color: var(--rp-on);
+  box-shadow:
+    var(--md-sys-elevation-level3),
+    0 0 0 1px color-mix(in srgb, var(--md-outline-variant) 26%, transparent);
+  isolation: isolate;
+  animation: yr-replay-card-in var(--motion-effects-default) both;
+  transition: background-color var(--motion-effects-fast), color var(--motion-effects-fast);
+}
+/* 只有欢迎与结尾使用强调色，其余页面用中性表面承托内容 */
+.yr-replay-card[data-tone="accent"] {
+  --rp-bg: var(--md-primary-container);
+  --rp-on: var(--md-on-primary-container);
+  --rp-field: color-mix(in srgb, var(--md-on-primary-container) 8%, transparent);
+  --rp-line: color-mix(in srgb, var(--md-on-primary-container) 18%, transparent);
+}
+@keyframes yr-replay-card-in {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+.yr-replay-top {
+  position: absolute;
+  top: 22px;
+  left: 24px;
+  right: 24px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+}
+.yr-replay-brand {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--rp-muted);
+  text-align: center;
+}
+.yr-replay-brand span {
+  margin-left: 1px;
+  letter-spacing: 0;
+}
+.yr-replay-count {
+  position: absolute;
+  right: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--rp-muted);
+}
+.yr-replay-sound {
+  position: absolute;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--rp-on);
+  cursor: pointer;
+}
+.yr-replay-sound-shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: color-mix(in srgb, var(--rp-on) 10%, transparent);
+}
+.yr-replay-sound .material-symbols-rounded {
+  position: relative;
+  font-size: 18px;
+}
+.yr-replay-sound:focus-visible {
+  outline: var(--m3e-focus-ring-thickness) solid var(--m3e-focus-ring-color);
+  outline-offset: var(--m3e-focus-ring-outward-offset);
+}
+
+.yr-replay-progress {
+  position: absolute;
+  top: 12px;
+  left: 24px;
+  right: 24px;
+  height: var(--md-comp-progress-wave-height);
+  z-index: 6;
+  overflow: hidden;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--rp-line);
+}
+.yr-replay-progress::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 100%;
+  background: var(--rp-accent);
+  -webkit-mask-image: var(--md-comp-progress-wave-mask);
+  -webkit-mask-repeat: repeat-x;
+  -webkit-mask-position: 0 center;
+  -webkit-mask-size: var(--md-comp-progress-wave-wavelength) var(--md-comp-progress-wave-height);
+  mask-image: var(--md-comp-progress-wave-mask);
+  mask-repeat: repeat-x;
+  mask-position: 0 center;
+  mask-size: var(--md-comp-progress-wave-wavelength) var(--md-comp-progress-wave-height);
+}
+.yr-replay-card.is-running .yr-replay-progress::after {
+  animation:
+    yr-rp-progress 7s linear forwards,
+    progress-wave-slide 1.5s linear infinite;
+}
+.yr-replay-card:not(.is-running) .yr-replay-progress {
+  display: none;
+}
+@keyframes yr-rp-progress {
+  from { width: 0; }
+  to { width: 100%; }
+}
+
+.yr-replay-content {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  padding: 66px 24px 24px;
+}
+
+.yr-rp-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  animation: yr-rp-rise var(--motion-effects-default) both;
+}
+/* 内容按 40ms 递进上浮，节奏克制 */
+.yr-rp-body > * {
+  animation: yr-rp-item var(--motion-effects-default) both;
+}
+.yr-rp-body > *:nth-child(2) { animation-delay: 40ms; }
+.yr-rp-body > *:nth-child(3) { animation-delay: 80ms; }
+.yr-rp-body > *:nth-child(4) { animation-delay: 120ms; }
+.yr-rp-body > *:nth-child(5) { animation-delay: 160ms; }
+@keyframes yr-rp-rise {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes yr-rp-item {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+.yr-rp-kicker {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--rp-accent);
+}
+.yr-rp-title {
+  margin: 8px 0 0;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  color: var(--rp-on);
+  overflow-wrap: anywhere;
+}
+.yr-rp-title span {
+  color: var(--rp-accent);
+  letter-spacing: -0.06em;
+}
+.yr-rp-name {
+  margin: 10px 0 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--rp-on);
+  overflow-wrap: anywhere;
+}
+.yr-rp-sub {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  color: var(--rp-muted);
+}
+.yr-rp-note {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--rp-muted);
+}
+.yr-rp-bignum {
+  margin-top: 18px;
+  font-size: 64px;
+  font-weight: 700;
+  line-height: 0.98;
+  letter-spacing: -0.025em;
+  color: var(--rp-accent);
+  font-variant-numeric: tabular-nums;
+}
+.yr-rp-bignum span {
+  margin-left: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--rp-muted);
+}
+/* 短片内的信息列表复用全局 .md-seglist / .settings-row，
+   只把颜色与密度换成卡片自己的 --rp-* 变量。 */
+.yr-replay-card .md-seglist.yr-rp-list,
+.yr-story-act .md-seglist.yr-rp-list {
+  --md-comp-seglist-inset: 0px;
+  --md-comp-seglist-gap: 2px;
+  --md-comp-seglist-item-container: var(--rp-field);
+  --md-on-surface: var(--rp-on);
+  --md-on-surface-variant: var(--rp-muted);
+  --md-comp-settings-label-size: 12.5px;
+  --md-comp-settings-label-line: 1.35;
+  margin: 24px 0 0;
+  width: min(520px, 100%);
+  margin-inline: auto;
+  pointer-events: none;
+}
+.yr-replay-card .md-seglist.yr-rp-list .settings-row,
+.yr-story-act .md-seglist.yr-rp-list .settings-row {
+  min-height: 0;
+  padding: 12px 14px;
+}
+.yr-replay-card .md-seglist.yr-rp-list .settings-row-label,
+.yr-story-act .md-seglist.yr-rp-list .settings-row-label {
+  color: var(--rp-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  /* 故事幕整体居中，列表行要保持 M3 List 的左对齐标签 */
+  text-align: left;
+}
+.yr-replay-card .md-seglist.yr-rp-list .settings-row-trailing,
+.yr-story-act .md-seglist.yr-rp-list .settings-row-trailing {
+  min-width: 0;
+  max-width: 62%;
+}
+.yr-rp-list-value {
+  display: block;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--rp-on);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* 月份页 12 行，压到 32px 左右的单行高度 */
+.yr-replay-card .md-seglist.yr-rp-list.is-dense .settings-row,
+.yr-story-act .md-seglist.yr-rp-list.is-dense .settings-row {
+  padding-block: 6px;
+}
+.yr-replay-card .md-seglist.yr-rp-list.is-dense .settings-row-label,
+.yr-story-act .md-seglist.yr-rp-list.is-dense .settings-row-label {
+  font-size: 11.5px;
+}
+.yr-replay-card .md-seglist.yr-rp-list.is-dense .yr-rp-list-value,
+.yr-story-act .md-seglist.yr-rp-list.is-dense .yr-rp-list-value {
+  font-size: 13px;
+}
+/* 里程碑仍保留大数字，但行结构走同一个列表组件 */
+.yr-replay-card .md-seglist.yr-rp-list.is-stats .settings-row,
+.yr-story-act .md-seglist.yr-rp-list.is-stats .settings-row {
+  padding-block: 16px;
+}
+.yr-rp-list-value.is-lead {
+  color: var(--rp-accent);
+  font-size: 50px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.yr-replay-card .md-seglist.yr-rp-list.is-stats .yr-rp-list-value:not(.is-lead),
+.yr-story-act .md-seglist.yr-rp-list.is-stats .yr-rp-list-value:not(.is-lead) {
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.yr-rp-summary {
+  justify-content: center;
+}
+.yr-rp-months-body {
+  justify-content: center;
+}
+.yr-rp-milestone-body {
+  justify-content: center;
+}
+
+.yr-rp-collage {
+  position: absolute;
+  top: 64px;
+  left: 24px;
+  right: 24px;
+  height: calc(100% - 300px);
+  max-height: 64%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 10px;
+  animation: yr-rp-item var(--motion-effects-default) both;
+}
+.yr-rp-collage-tile {
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--rp-field);
+}
+.yr-rp-collage-tile img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+}
+/* Material Shapes：0..1 裁剪路径，随卡片尺寸缩放 */
+.yr-shape-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.yr-shape-sunny { clip-path: url(#yr-shape-sunny); }
+.yr-shape-cookie9 { clip-path: url(#yr-shape-cookie9); }
+.yr-shape-cookie12 { clip-path: url(#yr-shape-cookie12); }
+.yr-shape-clover4 { clip-path: url(#yr-shape-clover4); }
+.yr-shape-flower { clip-path: url(#yr-shape-flower); }
+.yr-rp-welcome {
+  margin-top: auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-bottom: 4px;
+  text-align: center;
+}
+.yr-rp-welcome .yr-rp-title {
+  font-size: 36px;
+}
+.yr-rp-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 240px;
+  height: 48px;
+  margin-top: 12px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--rp-accent);
+  color: var(--rp-accent-on);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform var(--motion-effects-fast);
+}
+.yr-rp-welcome:active .yr-rp-pill {
+  transform: scale(0.97);
+}
+
+.yr-rp-artist {
+  justify-content: center;
+}
+.yr-rp-portrait {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1;
+  height: auto;
+  min-height: 0;
+  margin: 20px 0 0;
+  overflow: hidden;
+  border-radius: var(--md-sys-shape-corner-large-increased);
+  background: var(--md-surface-container-high);
+}
+.yr-rp-portrait img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.yr-rp-initial {
+  font-size: 96px;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--rp-on) 20%, transparent);
+}
+
+.yr-rp-art-slide {
+  justify-content: center;
+}
+.yr-rp-art-slide .yr-rp-cover {
+  margin: 20px 0 0;
+  aspect-ratio: 1;
+  border-radius: var(--md-sys-shape-corner-large-increased);
+}
+.yr-rp-cover {
+  position: relative;
+}
+.yr-rp-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  box-shadow: var(--md-sys-elevation-level1);
+}
+.yr-rp-art-slide .yr-rp-name {
+  margin-top: 18px;
+}
+
+/* 月份与里程碑的排版已交给上面的 .md-seglist.yr-rp-list。 */
+
+/* 总结信息在按钮上方居中，避免中间出现大片空洞 */
+.yr-rp-final-main {
+  display: flex;
+  flex-direction: column;
+  margin-top: auto;
+}
+.yr-rp-actions {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.yr-rp-btn {
+  height: 48px;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--rp-accent);
+  color: var(--rp-accent-on);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: var(--md-sys-elevation-level1);
+  cursor: pointer;
+  transition: transform var(--motion-effects-fast), background-color var(--motion-effects-fast);
+}
+.yr-rp-btn:active {
+  transform: scale(0.97);
+}
+.yr-rp-btn.is-ghost {
+  background: color-mix(in srgb, var(--rp-on) 8%, transparent);
+  color: var(--rp-on);
+  box-shadow: none;
+}
+
+.yr-replay-close {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  cursor: pointer;
+  transition: transform var(--motion-effects-fast), background-color var(--motion-effects-fast);
+}
+.yr-replay-nav {
+  position: absolute;
+  top: 50%;
+  right: -60px;
+  z-index: 10;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.yr-replay-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  cursor: pointer;
+  transition: transform var(--motion-effects-fast), background-color var(--motion-effects-fast);
+}
+.yr-replay-close:hover,
+.yr-replay-arrow:hover {
+  background: color-mix(in srgb, var(--md-on-secondary-container) 8%, var(--md-secondary-container));
+}
+.yr-replay-close:active,
+.yr-replay-arrow:active {
+  transform: scale(0.94);
+}
+.yr-replay-close:focus-visible,
+.yr-replay-arrow:focus-visible,
+.yr-rp-btn:focus-visible {
+  outline: var(--m3e-focus-ring-thickness) solid var(--m3e-focus-ring-color);
+  outline-offset: var(--m3e-focus-ring-outward-offset);
+}
+
+@media (max-width: 700px) {
+  .yr-replay-nav { display: none; }
+  .yr-replay-card { width: min(94vw, calc(86vh * 0.5625)); border-radius: var(--md-sys-shape-corner-extra-large); }
+  .yr-replay-close { top: 12px; right: 12px; width: 40px; height: 40px; }
+}
+
+/* —— 年度故事：主窗口内容区里的竖向叙事 ——
+   不再使用遮罩和 9:16 手机卡片；每一幕是内容区里的一个纵向段落，
+   滚动吸附推进，右侧用竖向章节轨道代替横向箭头。 */
+body.yr-story-open { overflow: hidden; }
+body.yr-story-open .content-pane { overflow: hidden; }
+
+.yr-page.is-story .page-top { display: none; }
+/* 故事模式让整页脱离文档流铺满内容岛：窗口高度减去标题栏、播放栏的余量
+   由父容器决定，不写死 vh 偏移。 */
+.yr-page.is-story {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.yr-page.is-story .yr-report-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+}
+.yr-page.is-story .yr-report-body > :not(.yr-story) { display: none; }
+
+.yr-story {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--md-surface-container-lowest);
+  color: var(--md-on-surface);
+  animation: yr-story-in var(--motion-effects-default) both;
+}
+@keyframes yr-story-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.yr-story-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+}
+.yr-story-scroll::-webkit-scrollbar { width: 0; height: 0; }
+
+.yr-story-act {
+  --rp-bg: var(--md-surface-container-low);
+  --rp-on: var(--md-on-surface);
+  --rp-accent: var(--md-primary);
+  --rp-accent-on: var(--md-on-primary);
+  --rp-muted: color-mix(in srgb, var(--rp-on) 70%, transparent);
+  --rp-field: var(--md-surface-container-high);
+  --rp-line: color-mix(in srgb, var(--rp-on) 12%, transparent);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: clamp(28px, 5vh, 56px) clamp(24px, 6vw, 72px);
+  background: var(--rp-bg);
+  color: var(--rp-on);
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  transition: background-color var(--motion-effects-fast), color var(--motion-effects-fast);
+}
+.yr-story-act[data-tone="accent"] {
+  --rp-bg: var(--md-primary-container);
+  --rp-on: var(--md-on-primary-container);
+  --rp-field: color-mix(in srgb, var(--md-on-primary-container) 8%, transparent);
+  --rp-line: color-mix(in srgb, var(--md-on-primary-container) 18%, transparent);
+}
+.yr-story-act-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: min(680px, 100%);
+  text-align: center;
+}
+.yr-story-act .yr-rp-body {
+  width: 100%;
+  min-height: 0;
+  align-items: center;
+  animation: none;
+}
+.yr-story-act .yr-rp-body > * { animation: none; }
+.yr-story-act.is-active .yr-rp-body > * {
+  animation: yr-rp-item var(--motion-effects-default) both;
+}
+.yr-story-act.is-active .yr-rp-body > *:nth-child(2) { animation-delay: 40ms; }
+.yr-story-act.is-active .yr-rp-body > *:nth-child(3) { animation-delay: 80ms; }
+.yr-story-act.is-active .yr-rp-body > *:nth-child(4) { animation-delay: 120ms; }
+.yr-story-act.is-active .yr-rp-body > *:nth-child(5) { animation-delay: 160ms; }
+
+/* 欢迎幕：四枚 Material Shape 封面在上，标题在下 */
+.yr-story-act .yr-rp-collage {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  width: min(420px, 82%);
+  height: auto;
+  aspect-ratio: 1;
+  max-height: 46vh;
+  margin: 0 auto;
+  animation: none;
+}
+.yr-story-act.is-active .yr-rp-collage { animation: yr-rp-item var(--motion-effects-default) both; }
+.yr-story-act .yr-rp-welcome {
+  margin-top: 24px;
+  padding: 0;
+  gap: 10px;
+  justify-content: center;
+}
+.yr-story-act .yr-rp-title { font-size: clamp(34px, 4.2vw, 48px); }
+.yr-story-act .yr-rp-name { font-size: clamp(28px, 3.2vw, 38px); }
+.yr-story-act .yr-rp-bignum { font-size: clamp(56px, 7vw, 84px); }
+.yr-story-act .yr-rp-portrait {
+  width: min(300px, 46vh);
+  margin: 24px auto 0;
+}
+.yr-story-act .yr-rp-art-slide .yr-rp-cover {
+  width: min(320px, 46vh);
+  margin: 24px auto 0;
+}
+.yr-story-act .yr-rp-final-main {
+  margin-top: 0;
+  width: 100%;
+}
+.yr-story-act .yr-rp-actions {
+  margin-top: 28px;
+  width: min(420px, 100%);
+  margin-inline: auto;
+}
+
+.yr-story-rail {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transform: translateY(-50%);
+}
+.yr-story-rail button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.yr-story-rail button::before {
+  content: '';
+  display: block;
+  width: 4px;
+  height: 10px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: color-mix(in srgb, var(--md-on-surface) 26%, transparent);
+  transition: height var(--motion-effects-fast), background-color var(--motion-effects-fast);
+}
+.yr-story-rail button.is-active::before {
+  height: 22px;
+  background: var(--md-primary);
+}
+.yr-story-rail button:focus-visible {
+  border-radius: 8px;
+  outline: var(--m3e-focus-ring-thickness) solid var(--m3e-focus-ring-color);
+  outline-offset: 0;
+}
+
+@media (max-width: 700px) {
+  .yr-story-rail { display: none; }
+  .yr-story-act { padding: 24px 20px; }
+  .yr-story-act .md-seglist.yr-rp-list { width: 100%; }
+  .yr-story-act .yr-rp-collage { width: min(360px, 86%); max-height: 40vh; }
+}
+
+@container yrpage (max-width: 900px) {
+  .yr-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@container yrpage (max-width: 620px) {
+  .yr-genre-list { margin-inline: 16px; }
+  .yr-album-grid,
+  .yr-stats { padding: 0 16px; }
+  .yr-footer {
+    min-height: 240px;
+    margin: 26px 16px 0;
+    padding: 24px 22px 18px;
+  }
+  .yr-footer-year {
+    right: 4px;
+    font-size: clamp(120px, 26cqw, 200px);
+  }
+  .yr-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container yrpage (max-width: 560px) {
+  .yr-report-body > .yr-banner { height: 136px; }
+  .yr-report-body > .yr-banner .yr-banner-title { font-size: 26px; }
+  .yr-report-body > .yr-banner .yr-shape:nth-child(3),
+  .yr-report-body > .yr-banner .yr-shape:nth-child(5),
+  .yr-report-body > .yr-banner .yr-shape:nth-child(8),
+  .yr-report-body > .yr-banner .yr-shape:nth-child(10),
+  .yr-report-body > .yr-banner .yr-shape:nth-child(12) { display: none; }
+}
+
 .ym-rail-wrap {
   position: relative;
 }
@@ -9744,7 +10807,14 @@ body.onboarding-active .app-shell {
   grid-template-columns: 1fr 0;
 }
 body.onboarding-active .now-playing-pane { display: none; }
-body.onboarding-active .content-pane { padding-bottom: 0; margin-left: 8px; }
+body.onboarding-active .content-pane {
+  padding-bottom: 0;
+  margin: 4px 8px 8px 8px;
+  overflow: hidden;
+}
+body.onboarding-active .page-container {
+  height: 100%;
+}
 body.onboarding-active .mini-player { display: none; }
 body.onboarding-active .mini-btn-expand { display: none; }
 body.onboarding-active.np-fullscreen .title-bar { position: relative; }
@@ -9755,118 +10825,149 @@ body.onboarding-active .title-bar-title-wrap { display: none; }
 body.onboarding-active .title-bar-center { display: none !important; }
 body.onboarding-active .title-bar-settings { display: none; }
 
+/* ── Onboarding (Material You Expressive layout + shared .md-seglist) ── */
 .onboarding-page {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: var(--md-background);
+  background: var(--md-surface-container-lowest);
   overflow: hidden;
+  isolation: isolate;
+}
+.onboarding-page::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(65% 48% at 15% 0%, color-mix(in srgb, var(--md-primary-container) 34%, transparent) 0%, transparent 70%),
+    radial-gradient(55% 42% at 90% 100%, color-mix(in srgb, var(--md-tertiary-container) 22%, transparent) 0%, transparent 72%);
 }
 
+.onboarding-progress-wrap {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  padding: 18px 28px 4px;
+  flex-shrink: 0;
+}
 .onboarding-progress {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 12px 28px 0;
-  flex-shrink: 0;
 }
 .onboarding-progress-dot {
   flex: 1;
-  height: 4px;
+  height: 5px;
   border-radius: var(--shape-full);
   background: var(--md-surface-container-highest);
   transition: background var(--motion-medium) var(--ease-standard),
-              height var(--motion-short) var(--ease-standard);
+              flex var(--motion-spatial-fast),
+              height var(--motion-spatial-fast);
 }
-.onboarding-progress-dot.done { background: var(--md-primary); }
-.onboarding-progress-dot.current { background: var(--md-primary); height: 6px; }
+.onboarding-progress-dot.done {
+  background: color-mix(in srgb, var(--md-primary) 55%, var(--md-primary-container));
+}
+.onboarding-progress-dot.current {
+  flex: 1.8;
+  height: 6px;
+  background: var(--md-primary);
+}
+
+.onboarding-scroll {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.onboarding-stage {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100%;
+  padding: 16px 28px 28px;
+}
+.onboarding-page[data-step="welcome"] .onboarding-stage {
+  justify-content: center;
+}
 
 .onboarding-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  padding: 16px 28px 8px;
+  padding: 6px 0 20px;
   gap: 16px;
   flex-shrink: 0;
-}
-.onboarding-header-left {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  min-width: 0;
-}
-.onboarding-header-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  border-radius: var(--shape-full);
-  background: var(--md-primary-container);
-  color: var(--md-on-primary-container);
-  font-size: 22px;
 }
 .onboarding-header-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  padding-top: 2px;
-}
-.onboarding-eyebrow {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: var(--md-primary);
-  margin-bottom: 2px;
 }
 .onboarding-title {
   margin: 0;
-  font-size: 28px;
-  font-weight: 600;
-  letter-spacing: -0.3px;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
   color: var(--md-on-surface);
   line-height: 1.2;
 }
 .onboarding-subtitle {
-  margin: 0;
-  font-size: 13px;
+  margin: 3px 0 0;
+  font-size: 14px;
   color: var(--md-on-surface-variant);
-  margin-top: 2px;
   line-height: 1.5;
 }
 
-.onboarding-scroll {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 0 0;
-  min-height: 0;
-}
 .onboarding-content {
-  padding-bottom: 24px;
-
+  padding-bottom: 16px;
 }
+.onboarding-stage .md-seglist {
+  margin-inline: 0;
+}
+.onboarding-stage .settings-group-header {
+  padding-inline: 4px;
+  padding-top: 22px;
+  padding-bottom: 10px;
+}
+.onboarding-stage .settings-group-header:first-child {
+  padding-top: 4px;
+}
+.onboarding-stage .folder-list {
+  padding: 0;
+}
+
 .onboarding-content--enter {
-  animation: onboarding-fade-in var(--motion-medium) var(--ease-decel);
+  animation: onboarding-fade-in var(--motion-spatial-default);
 }
 @keyframes onboarding-fade-in {
-  from { opacity: 0; transform: translateY(8px); filter: blur(4px); }
+  from { opacity: 0; transform: translateY(10px); filter: blur(4px); }
   55%  { filter: blur(1.5px); }
   to   { opacity: 1; transform: none; filter: blur(0); }
 }
 
 .onboarding-actions {
+  position: relative;
+  z-index: 1;
+  border-top: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  background: color-mix(in srgb, var(--md-surface-container-low) 84%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  flex-shrink: 0;
+}
+.onboarding-actions-inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 28px;
-  border-top: 1px solid var(--md-outline-variant);
-  background: var(--md-surface-container-lowest);
-  flex-shrink: 0;
+  width: 100%;
+  padding: 14px 28px;
 }
 .onboarding-actions-left,
 .onboarding-actions-right {
@@ -9881,22 +10982,22 @@ body.onboarding-active .title-bar-settings { display: none; }
   align-items: center;
   justify-content: center;
   text-align: center;
-  min-height: 100%;
-  padding: 40px 28px;
+  padding: 40px 16px;
 }
 .onboarding-display {
   margin: 0;
-  font-size: clamp(36px, 6vw, 56px);
+  font-size: clamp(38px, 6vw, 58px);
   font-weight: 700;
   line-height: 1.15;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.6px;
   color: var(--md-on-surface);
 }
 .ob-typing-cursor {
   display: inline-block;
   width: 3px;
   height: 0.9em;
-  margin-left: 4px;
+  margin-left: 5px;
+  border-radius: 2px;
   background: var(--md-primary);
   vertical-align: text-bottom;
   animation: ob-blink 0.8s steps(1) infinite;
@@ -9906,22 +11007,37 @@ body.onboarding-active .title-bar-settings { display: none; }
   51%, 100% { opacity: 0; }
 }
 
+.ob-lang-row,
+.ob-action-row {
+  cursor: pointer;
+}
+.ob-lang-check {
+  font-size: 20px;
+  color: var(--md-on-secondary-container);
+}
+.md-seglist > .ob-lang-row.selected .settings-row-label,
+.md-seglist > .ob-lang-row.selected .settings-row-sub {
+  color: var(--md-on-secondary-container);
+}
+
 .ob-library-spin { animation: pulse 1.4s ease-in-out infinite; color: var(--md-primary) !important; opacity: 1 !important; }
 
-.ob-lang-flag {
-  font-size: 26px;
-  line-height: 1;
-
-  font-family: 'Noto Color Emoji Flags', 'Material Symbols Rounded', sans-serif;
+.ob-summary-val {
+  font-weight: 600;
+  color: var(--md-on-surface);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (max-width: 640px) {
-  .onboarding-progress { padding: 10px 16px 0; }
-  .onboarding-header { padding: 12px 16px 8px; }
-  .onboarding-actions { padding: 12px 16px; }
+  .onboarding-progress-wrap { padding: 12px 16px 2px; }
+  .onboarding-stage { padding: 10px 16px 20px; }
+  .onboarding-header { padding: 4px 0 14px; }
+  .onboarding-actions-inner { padding: 12px 16px; }
   .onboarding-title { font-size: 24px; }
-  .onboarding-display { font-size: clamp(28px, 7vw, 36px); }
-  .onboarding-header-icon { width: 36px; height: 36px; font-size: 20px; }
+  .onboarding-display { font-size: clamp(28px, 7vw, 38px); }
 }
 
 .settings-row-action {
@@ -9968,6 +11084,27 @@ body.onboarding-active .title-bar-settings { display: none; }
   color: var(--md-on-surface-variant);
 }
 .settings-np-secondary .settings-action-btn { height: 36px; padding: 0 18px; }
+
+/* 正在播放布局：下拉选项里的抽象缩略图（方块＝专辑图，横线＝歌曲信息） */
+.settings-np-layout-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.settings-np-layout-thumb {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+.settings-np-layout-thumb-cover {
+  fill: currentColor;
+  opacity: 0.42;
+}
+.settings-np-layout-thumb-line {
+  fill: currentColor;
+  opacity: 0.78;
+}
 
 .md-chip {
   display: inline-flex;

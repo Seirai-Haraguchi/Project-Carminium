@@ -304,6 +304,43 @@ class MusicPlayer extends EventEmitter {
     this._emitQueueChanged();
   }
 
+  // 同 playTracks，但直接从指定进度起播；年度故事的每一幕都靠它
+  // 跳到曲目的「过渡点」，同时让整条播放状态走真实播放器。
+  playTracksAt(tracks, startIndex = 0, positionMs = 0, startPaused = false) {
+    this._original_queue = [...tracks];
+    this._queue = [...tracks];
+    this._shuffle_history = [];
+
+    const index = Math.max(0, Math.min(startIndex, this._queue.length - 1));
+    this._current_index = index;
+    if (this._shuffle) this._shuffle_history.push(index);
+    const start = Math.max(0, Number(positionMs) || 0);
+    this._fe_position = start;
+    this._fe_state = startPaused ? 'paused' : 'stopped';
+
+    if (!startPaused) {
+      this._playNative(this._queue[index], false, start);
+    } else {
+      // 与 restoreState 的暂停恢复保持一致的收尾：定位、暂停、停掉解码线程。
+      this._playNative(this._queue[index], true, start).then(() => {
+        if (this._renderer && this._renderer.isInitialized) {
+          if (start > 0) {
+            this._renderer.seek(start);
+            this.emit('audio_control', JSON.stringify({
+              action: 'seek',
+              positionMs: start,
+              durationMs: this._fe_duration || 0,
+            }));
+          }
+          this._renderer.pause();
+          this._renderer.suspendDecoders();
+          this.emit('state_changed', 'paused');
+        }
+      });
+    }
+    this._emitQueueChanged();
+  }
+
   addNext(track) {
     if (!this._queue.length || this._current_index < 0) {
       this.playTracks([track]);

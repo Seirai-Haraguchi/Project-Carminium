@@ -406,19 +406,6 @@
     </aside>
 
     <div class="mini-player" id="mini-player">
-      <div class="mini-player-left">
-        <div class="mini-player-cover">
-          <span class="material-symbols-rounded mini-player-cover-icon" id="mini-cover-icon">music_note</span>
-          <img id="mini-cover-img" src="" alt="" style="display:none">
-        </div>
-        <div class="mini-player-info">
-          <div class="mini-player-title" id="mini-title">未在播放</div>
-          <div class="mini-player-artist" id="mini-artist">—</div>
-        </div>
-        <button class="mini-btn mini-btn-like" id="mini-btn-like" data-i18n-title="np.like" data-i18n-aria-label="np.like">
-          <span class="material-symbols-rounded">favorite</span>
-        </button>
-      </div>
       <div class="mini-player-progress-inline" id="mini-player-progress-inline">
         <span class="mini-time mini-time-cur" id="mini-time-cur">0:00</span>
 
@@ -430,28 +417,49 @@
               <div class="np-progress-thumb" id="mini-progress-thumb"></div>
             </div>
           </div>
-
-          <div class="mini-lrc" id="mini-lrc" aria-hidden="true"></div>
         </div>
+
         <span class="mini-time mini-time-dur" id="mini-time-dur">
 
           <span class="mini-time-rem" id="mini-time-rem">-0:00</span>
           <span class="mini-time-joined"><span id="mini-time-joined-cur">0:00</span><span class="mini-time-sep">/</span><span id="mini-time-joined-rem">-0:00</span></span>
         </span>
       </div>
-      <div class="mini-player-controls">
-        <button class="mini-btn" id="mini-btn-prev" data-i18n-title="np.prev">
-          <span class="material-symbols-rounded">skip_previous</span>
-        </button>
-        <button class="mini-btn-play" id="mini-btn-play" data-i18n-title="np.playPause">
-          <span class="material-symbols-rounded" id="mini-play-icon">play_arrow</span>
-        </button>
-        <button class="mini-btn" id="mini-btn-next" data-i18n-title="np.next">
-          <span class="material-symbols-rounded">skip_next</span>
-        </button>
-        <button class="mini-btn-expand" id="mini-btn-expand" data-i18n-title="np.miniExpand">
-          <span class="material-symbols-rounded">expand_less</span>
-        </button>
+
+      <div class="mini-player-main">
+        <div class="mini-player-left">
+          <div class="mini-player-cover">
+            <span class="material-symbols-rounded mini-player-cover-icon" id="mini-cover-icon">music_note</span>
+            <img id="mini-cover-img" src="" alt="" style="display:none">
+          </div>
+          <div class="mini-player-info">
+            <div class="mini-player-title" id="mini-title">未在播放</div>
+            <div class="mini-player-artist" id="mini-artist">—</div>
+          </div>
+        </div>
+
+        <div class="mini-player-center" id="mini-player-center">
+          <div class="mini-player-controls">
+            <button class="mini-btn" id="mini-btn-prev" data-i18n-title="np.prev">
+              <span class="material-symbols-rounded">skip_previous</span>
+            </button>
+            <button class="mini-btn-play" id="mini-btn-play" data-i18n-title="np.playPause">
+              <span class="material-symbols-rounded" id="mini-play-icon">play_arrow</span>
+            </button>
+            <button class="mini-btn" id="mini-btn-next" data-i18n-title="np.next">
+              <span class="material-symbols-rounded">skip_next</span>
+            </button>
+          </div>
+
+          <div class="mini-lrc" id="mini-lrc" aria-hidden="true"></div>
+        </div>
+
+        <div class="mini-player-right">
+          <div class="np-secondary-controls mini-secondary-controls" id="mini-secondary-controls"></div>
+          <button class="mini-btn-expand" id="mini-btn-expand" data-i18n-title="np.miniExpand">
+            <span class="material-symbols-rounded">expand_less</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -496,6 +504,7 @@
   <script src="pages/context_menu.js"></script>
   <script src="pages/now_playing.js"></script>
   <script src="pages/your_mix.js"></script>
+  <script src="pages/yearly_report.js"></script>
   <script src="pages/search.js"></script>
   <script src="pages/music.js"></script>
   <script src="pages/albums.js"></script>

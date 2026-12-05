@@ -389,6 +389,11 @@
               App.nowPlaying.refreshBackgroundMode(s.np_background_mode);
             }
 
+            if (s.np_info_position !== undefined && App.nowPlaying &&
+                App.nowPlaying.refreshInfoPosition) {
+              App.nowPlaying.refreshInfoPosition(s.np_info_position);
+            }
+
             if (s.acrylic_background !== undefined) {
               App.applyAcrylicBackground(!!s.acrylic_background);
             }
@@ -463,6 +468,13 @@
                   _audioEngine && !_audioEngine._trackLoudness) {
                 _applyTrackLoudness(_currentPlaybackFile, _currentPlaybackTrackId);
               }
+            }
+
+            if (s.automix_album_gapless !== undefined ||
+                s.automix_tempo_match !== undefined ||
+                s.automix_auto_transition !== undefined) {
+              _applyAutomixBehaviorSettings(s);
+              _maybeComputePlan();
             }
           } catch (e) {  }
         });
@@ -943,7 +955,6 @@
   }
 
   function _onPositionChanged(ms) {
-
     App.nowPlaying.updatePosition(ms);
   }
 
@@ -994,6 +1005,7 @@
 
   App.navHistory = [];
   App.navHistorySuppress = false;
+  let pageSwapTimer = null;
 
   App.goBack = function () {
     if (App.navHistory.length > 1) {
@@ -1042,10 +1054,16 @@
     App.state.currentPage = pageId;
     App.state.currentPageParams = params;
 
+    // M3E 页面过渡：老内容先加速上滑淡出让位（.page-exit），结束后再渲染新页、
+    // 弹簧进场（.page-enter）。about 页有自己的转场（settings-view-*），不走这套；
+    // prefers-reduced-motion 下跳过动画直接换内容。
     const useInternalTransition = pageId === 'about';
-    container.classList.remove('page-enter');
+    const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (pageSwapTimer) clearTimeout(pageSwapTimer);
 
-    setTimeout(() => {
+    const renderPage = () => {
+      pageSwapTimer = null;
+      container.classList.remove('page-exit');
       if (App.pages[pageId] && App.pages[pageId].render) {
         App.pages[pageId].render(container, params);
 
@@ -1058,10 +1076,21 @@
       } else {
         container.innerHTML = `<h2>${App.i18n.t('error.pageNotFound')}</h2>`;
       }
-      if (!useInternalTransition) {
+      if (!useInternalTransition && !reducedMotion) {
         container.classList.add('page-enter');
       }
-    }, 10);
+    };
+
+    container.classList.remove('page-enter');
+    if (!useInternalTransition && !reducedMotion && container.childElementCount > 0) {
+      // 摘掉再戴回 + 强制 reflow：连续导航时出场动画每次都从头播
+      container.classList.remove('page-exit');
+      void container.offsetWidth;
+      container.classList.add('page-exit');
+      pageSwapTimer = setTimeout(renderPage, 160); // 略长于 150ms 出场动画
+    } else {
+      pageSwapTimer = setTimeout(renderPage, 10);
+    }
 
     if (App.titlebar && App.titlebar.updateBackButton) App.titlebar.updateBackButton();
   }
@@ -1877,7 +1906,9 @@
 
     if (ea && ea.invoke) {
       ea.invoke('get_settings').then(function (res) {
-        if (_audioEngine) _audioEngine._settingsCache = JSON.parse(res);
+        var settings = JSON.parse(res);
+        if (_audioEngine) _audioEngine._settingsCache = settings;
+        _applyAutomixBehaviorSettings(settings);
       }).catch(function () {});
     }
 
@@ -1949,6 +1980,25 @@
   // 必须先知道这两首在专辑里的位置。
   var _currentTrackMeta = null;
   var _nextTrackMeta = null;
+  // AutoMix 行为自定义（设置页开关）：关闭后对应规划能力停用。
+  var _automixBehavior = {
+    albumGapless: true,
+    tempoMatch: true,
+    autoTransition: true,
+  };
+
+  function _applyAutomixBehaviorSettings(s) {
+    if (!s) return;
+    if (s.automix_album_gapless !== undefined) {
+      _automixBehavior.albumGapless = !!s.automix_album_gapless;
+    }
+    if (s.automix_tempo_match !== undefined) {
+      _automixBehavior.tempoMatch = !!s.automix_tempo_match;
+    }
+    if (s.automix_auto_transition !== undefined) {
+      _automixBehavior.autoTransition = !!s.automix_auto_transition;
+    }
+  }
 
   function _initAutoMixAnalysis() {
     _planner = window.AutoMixPlanner || null;
@@ -2101,7 +2151,7 @@
     // 专辑连续曲只依赖元数据。不等分析（新专辑可能要好几百毫秒）就先把
     // seamless 计划交给引擎，否则自然结束时引擎手里还没有计划，会滑进
     // 交叉淡化分支——正好毁掉原过渡。
-    if (_isAlbumSequence(_currentTrackMeta, _nextTrackMeta)) _maybeComputePlan();
+    if (_automixBehavior.albumGapless && _isAlbumSequence(_currentTrackMeta, _nextTrackMeta)) _maybeComputePlan();
     var token = ++_nextProfileToken;
     _profileClient.ensure(track, { priority: 1 }).then(function (profile) {
       if (token !== _nextProfileToken) return;
@@ -2134,6 +2184,9 @@
       // 同专辑按原顺序播放（专辑同名 + 碟/轨连号）＝作者设计好的连续曲，
       // 直接让位给自然结束的无缝切换，不做任何重叠。不看边界留白。
       albumSequence: _isAlbumSequence(_currentTrackMeta, _nextTrackMeta),
+      albumGapless: _automixBehavior.albumGapless,
+      tempoMatch: _automixBehavior.tempoMatch,
+      autoTransition: _automixBehavior.autoTransition,
     });
     _lastPlan = plan;
     _audioEngine.setTransitionPlan(plan);

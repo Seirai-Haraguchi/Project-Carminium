@@ -17,7 +17,7 @@
     minBars: 2,
     bars: 4,
     radicalBars: 8,
-    maxStretch: 0.18,
+    maxStretch: 0.45,
     maxStretchWsola: 0.18,
     minDurationMs: 1600,
     maxDurationMs: 44000,
@@ -34,6 +34,13 @@
     // 不看 profile.edges：作者做好的过渡经常带 ambient 尾巴或淡入，
     // 按"边界有没有静音"判断会漏判。continuousEdgeMs 仅用于诊断记录。
     albumSequence: false,
+    // 行为自定义（设置页开关）。关闭后对应能力完全停用：
+    // albumGapless   —— 不再把专辑连续曲强制做成无缝，改走普通内容过渡。
+    // tempoMatch     —— 不再做不变调变速对齐，所有候选倍率固定为 1。
+    // autoTransition —— 不再分析内容/节拍找过渡点，仅在结尾做固定时长交叉淡化。
+    albumGapless: true,
+    tempoMatch: true,
+    autoTransition: true,
     continuousEdgeMs: 120,
   };
 
@@ -55,11 +62,11 @@
       b && b.flags && b.flags.vocalConfidence, 0);
     var transients = meanConfidence(a && a.flags && a.flags.transientConfidence,
       b && b.flags && b.flags.transientConfidence, 0.5);
-    var cap = clamp(num(opts.maxStretch, 0.18), 0.04, 0.22);
-    cap *= 0.70 + 0.30 * Math.min(1, (tempo + rhythm) / 2);
+    var cap = clamp(num(opts.maxStretch, 0.45), 0.04, 0.45);
+    cap *= 0.85 + 0.15 * Math.min(1, (tempo + rhythm) / 2);
     cap *= 1 - 0.22 * Math.max(0, vocals - 0.55);
     cap *= 1 - 0.16 * Math.max(0, transients - 0.75);
-    return { maxStretch: clamp(cap, 0.04, 0.22), tempoConfidence: tempo,
+    return { maxStretch: clamp(cap, 0.04, 0.45), tempoConfidence: tempo,
       rhythmConfidence: rhythm, vocalConfidence: vocals,
       transientConfidence: transients };
   }
@@ -231,6 +238,25 @@
   }
 
   function tempoPair(a, b) {
+    var primaryA = num(a.tempo && a.tempo.primary, 0);
+    var primaryB = num(b.tempo && b.tempo.primary, 0);
+    var confA = num(a.tempo && a.tempo.confidence, 0);
+    var confB = num(b.tempo && b.tempo.confidence, 0);
+    // 两首主 BPM 都可信时，直接按主 BPM 对齐：BPM 差得越多，变速效果越明显。
+    // 低置信度时才退回候选 BPM 配对，避免被弱候选"凑近"而把大差异吃掉。
+    if (primaryA > 0 && primaryB > 0 && confA >= 0.5 && confB >= 0.5) {
+      var primaryRatio = primaryA / primaryB;
+      while (primaryRatio > 1.45) primaryRatio /= 2;
+      while (primaryRatio < 0.7) primaryRatio *= 2;
+      var primaryError = Math.abs(log2(primaryRatio));
+      // 只做加速式对齐：如果天然配对需要减速（ratio > 1），改用目标 BPM 的二倍
+      // 来对齐（ratio / 2），这样退出曲永远是加速而不是减速。八角等价，节拍网格不变。
+      if (primaryRatio > 1) primaryRatio /= 2;
+      return {
+        ratio: primaryRatio, error: primaryError, known: true,
+        bpmA: primaryA, bpmB: primaryB, semitones: 12 * log2(primaryRatio),
+      };
+    }
     var candidatesA = (a.tempo && a.tempo.candidates && a.tempo.candidates.length)
       ? a.tempo.candidates : [{ bpm: num(a.tempo && a.tempo.primary, 0), weight: 1 }];
     var candidatesB = (b.tempo && b.tempo.candidates && b.tempo.candidates.length)
@@ -252,9 +278,12 @@
       }
     }
     if (!best) return { ratio: 1, error: null, known: false, bpmA: 0, bpmB: 0 };
+    var finalRatio = best.ratio;
+    // 同上：候选配对也统一成加速方向（天然减速时对齐到目标 BPM 的二倍）。
+    if (finalRatio > 1) finalRatio /= 2;
     return {
-      ratio: best.ratio, error: best.error, known: true,
-      bpmA: best.bpmA, bpmB: best.bpmB, semitones: 12 * log2(best.ratio),
+      ratio: finalRatio, error: best.error, known: true,
+      bpmA: best.bpmA, bpmB: best.bpmB, semitones: 12 * log2(finalRatio),
     };
   }
 
@@ -369,7 +398,23 @@
 
   function buildCandidates(a, b, opts) {
     var exits = pointPool(a, 'exit', opts), entries = pointPool(b, 'entry', opts);
-    var pairing = tempoPair(a, b), kf = keyFit(a, b);
+    // 变速对齐关闭时把配对视为不可用：不生成 beatmatch/tempo-ramp，
+    // 输出里的 bpmMatchKnown 也为 false，播放层不会再对尾段做变速。
+    var pairing = opts.tempoMatch === false
+      ? { ratio: 1, error: null, known: false,
+          bpmA: num(a && a.tempo && a.tempo.primary, 0),
+          bpmB: num(b && b.tempo && b.tempo.primary, 0) }
+      : tempoPair(a, b);
+    var kf = keyFit(a, b);
+    var matchCeiling = stretchCapability(a, b, opts).maxStretch;
+    // BPM 配对可信且差异在可拉伸范围内时，使用更长的淡化窗口（8 小节），
+    // 给不变调变速留出足够时间被听到，而不是两小节就匆匆换歌。
+    var tempoMatchable = pairing.known && Math.abs(pairing.ratio - 1) > 1e-3 &&
+      Math.abs(pairing.ratio - 1) <= matchCeiling + 1e-6;
+    var gridOpts = tempoMatchable ? Object.assign({}, opts, { radical: true }) : opts;
+    // BPM 差得明显时不再生成"快速切歌"策略，否则大比例变速只能挤在 2 秒里，
+    // 既听不出效果也容易糊；强制走长融合，让变速有足够时间展开。
+    var bigTempoGap = tempoMatchable && Math.abs(pairing.ratio - 1) >= 0.08;
     var beatA = medianBeatMs(a), beatB = medianBeatMs(b);
     var fallbackBpm = num(a.tempo && a.tempo.primary, 0) || num(b.tempo && b.tempo.primary, 0) || 120;
     var barRef = barMs(a) || barMs(b) || (60000 / Math.max(40, fallbackBpm) * 4);
@@ -378,7 +423,7 @@
     for (var i = 0; i < exits.length; i++) {
       for (var j = 0; j < entries.length; j++) {
         var A = exits[i], B = entries[j];
-        var grid = gridDuration(A, B, a, b, opts, barRef);
+        var grid = gridDuration(A, B, a, b, gridOpts, barRef);
         var safeDuration = fitDuration(opts.safeDurationMs, A.tMs, B.tMs, a, b, opts);
         var shortDuration = fitDuration(opts.shortDurationMs, A.tMs, B.tMs, a, b, opts);
         var longDuration = fitDuration(grid.durationMs, A.tMs, B.tMs, a, b, opts);
@@ -414,11 +459,13 @@
         if (longDuration >= 4000 && vocalConflict >= 0.16) {
           list.push(baseCandidate('vocal-avoid', A, B, a, b, longDuration, grid.bars, 1, longInterval));
         }
-        list.push(baseCandidate('safe-fade', A, B, a, b, safeDuration, 0, 1, safeInterval));
-        if (A.isPhrase || B.isPhrase) {
-          list.push(baseCandidate('phrase-cut', A, B, a, b, shortDuration, 0, 1, shortInterval));
-        } else {
-          list.push(baseCandidate('short-fade', A, B, a, b, shortDuration, 0, 1, shortInterval));
+        if (!bigTempoGap) {
+          list.push(baseCandidate('safe-fade', A, B, a, b, safeDuration, 0, 1, safeInterval));
+          if (A.isPhrase || B.isPhrase) {
+            list.push(baseCandidate('phrase-cut', A, B, a, b, shortDuration, 0, 1, shortInterval));
+          } else {
+            list.push(baseCandidate('short-fade', A, B, a, b, shortDuration, 0, 1, shortInterval));
+          }
         }
 
         for (var k = 0; k < list.length; k++) {
@@ -499,7 +546,11 @@
     var evidence = {};
 
     if (pairing.known) {
-      terms.tempo = Math.exp(-Math.pow(log2(pairing.ratio), 2) / (2 * 0.05 * 0.05));
+      // 用配对时"最接近的八度等价"误差评分，而不是最终的加速方向倍率；
+      // 否则大差异统一改成加速后，tempo 项会被误判成很差。
+      var pairErr = (pairing.error !== null && isFinite(pairing.error))
+        ? pairing.error : Math.abs(log2(pairing.ratio));
+      terms.tempo = Math.exp(-Math.pow(pairErr, 2) / (2 * 0.05 * 0.05));
       weights.tempo = 0.16 * meanConfidence(a.tempo && a.tempo.confidence, b.tempo && b.tempo.confidence, 0.5);
       evidence.tempo = meanConfidence(a.tempo && a.tempo.confidence, b.tempo && b.tempo.confidence, 0.5);
     }
@@ -765,7 +816,7 @@
     return eq;
   }
 
-  function makeOutput(a, b, opts, chosen, accepted, rejected, fallback) {
+  function makeOutput(a, b, opts, chosen, accepted, rejected, fallback, pairing) {
     var sorted = accepted.slice().sort(compareCandidates);
     var topCandidates = sorted.slice(0, 5).map(function (candidate) { return candidateSummary(candidate); });
     var alternatives = sorted.filter(function (candidate) { return candidate !== chosen; }).slice(0, 6).map(function (candidate) {
@@ -791,6 +842,12 @@
       preloadTriggerMs: Math.max(0, chosen.exitMs - 12000),
       bpmCurrent: num(a.tempo && a.tempo.primary, 0),
       bpmNext: num(b.tempo && b.tempo.primary, 0),
+      // 配对倍率与可信度始终带出：即使本次策略选择不变速，播放层也能在
+      // 两曲 BPM 可信且差异在质量上限内时对齐退出曲尾段。
+      bpmMatchRatio: pairing && pairing.known ? r3(pairing.ratio) : 1,
+      bpmMatchKnown: !!(pairing && pairing.known),
+      bpmConfidenceCurrent: r3(num(a.tempo && a.tempo.confidence, 0)),
+      bpmConfidenceNext: r3(num(b.tempo && b.tempo.confidence, 0)),
       bpmTempoAdjust: chosen.ratio,
       tempoProcessor: Math.abs(chosen.ratio - 1) > 1e-6 ? 'soundtouch-wsola' : 'bypass',
       // The renderer reports verified execution separately. Planning a WSOLA
@@ -832,7 +889,7 @@
     chosen.energyA = chosen.interval.a.rmsDb.known ? r2(chosen.interval.a.rmsDb.mean) : null;
     chosen.energyB = chosen.interval.b.rmsDb.known ? r2(chosen.interval.b.rmsDb.mean) : null;
     chosen.keyKnown = false; chosen.conservative = true;
-    return makeOutput(a, b, opts, chosen, [chosen], built.rejected, [{ why: why }]);
+    return makeOutput(a, b, opts, chosen, [chosen], built.rejected, [{ why: why }], built.pairing);
   }
 
   /* ---------------- 专辑连续曲 ----------------
@@ -914,11 +971,40 @@
     };
   }
 
+  /* 用户关闭「自动查找过渡点」时的执行方案：
+   * 不读任何内容特征，只在自然结束前按固定时长交叉淡化。
+   * gaplessFallback 必须为 false，否则播放层会把它当成无缝切换。 */
+  function fixedCrossfadePlan(a, b, opts, why) {
+    var duration = opts.fallbackDurationMs || 5000;
+    return {
+      v: VERSION, engine: 'carminium-automix', strategy: 'fixed-crossfade',
+      gaplessFallback: false, seamless: false,
+      a: a && a.trackId, b: b && b.trackId,
+      aTitle: a && a.title, bTitle: b && b.title,
+      exitMs: -1, entryMs: 0, durationMs: duration, bars: 0, ratio: 1, semitones: 0,
+      phaseErrMs: 0, transitionStartMs: -1, crossfadeDurationMs: duration,
+      nextStartOffsetMs: 0, preloadTriggerMs: -1,
+      bpmCurrent: num(a && a.tempo && a.tempo.primary, 0),
+      bpmNext: num(b && b.tempo && b.tempo.primary, 0),
+      bpmMatchRatio: 1, bpmMatchKnown: false,
+      bpmTempoAdjust: 1, tempoRampMs: 0,
+      score: 0, terms: {}, confidence: 0, eq: null,
+      reason: {
+        selected: { strategy: 'fixed-crossfade', total: 0, why: [why] }, confidence: 0,
+        gaplessFallback: false,
+        topCandidates: [], rejectedCandidates: [], alternatives: [], rejectedCount: 0,
+        candidates: 0, top3: [], fallback: null,
+      },
+      conservative: true,
+    };
+  }
+
   function plan(a, b, options) {
     var opts = Object.assign({}, DEFAULTS, options || {});
     opts.wsola = options && options.wsola === false ? false : true;
-    opts.maxStretch = clamp(num(opts.maxStretch, DEFAULTS.maxStretch), 0, 0.22);
-    if (opts.albumSequence) return albumSequencePlan(a, b, opts, albumEdgesInfo(a, b, opts));
+    opts.maxStretch = clamp(num(opts.maxStretch, DEFAULTS.maxStretch), 0, 0.45);
+    if (opts.autoTransition === false) return fixedCrossfadePlan(a, b, opts, 'auto_transition_disabled');
+    if (opts.albumSequence && opts.albumGapless !== false) return albumSequencePlan(a, b, opts, albumEdgesInfo(a, b, opts));
     if (!a || !b) return fallbackPlan(opts, a ? 'missing_next_profile' : 'missing_current_profile');
 
     var built = buildCandidates(a, b, opts);
@@ -944,7 +1030,7 @@
         fallback.push({ to: safe.strategy, total: safe.total, confidence: safe.confidence });
       }
     }
-    return makeOutput(a, b, opts, chosen, built.accepted, built.rejected, fallback);
+    return makeOutput(a, b, opts, chosen, built.accepted, built.rejected, fallback, built.pairing);
   }
 
   function fallbackPlan(opts, why) {
