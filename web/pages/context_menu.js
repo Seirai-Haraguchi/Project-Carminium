@@ -19,6 +19,10 @@
   let submenuDeadline = 0;
   const lastMouse = { x: 0, y: 0 };
 
+  // 人声控制只挂在正在播放页的「更多」菜单里：开关 / 人声音量 / 分离状态
+  const _vocal = { enabled: false, volume: 100, status: null };
+  let _vocalUi = null;
+
   document.addEventListener('mousemove', function (e) {
     lastMouse.x = e.clientX;
     lastMouse.y = e.clientY;
@@ -94,7 +98,7 @@
     document.addEventListener('contextmenu', function(e) {
       lastMouse.x = e.clientX;
       lastMouse.y = e.clientY;
-      var coverEl = e.target.closest('#np-cover, #np-cover-img');
+      var coverEl = e.target.closest('#np-cover, #np-cover-img, #np-mini-cover, #np-mini-cover-img, .mini-player-cover');
       if (coverEl) {
         var track = App.state && App.state.currentTrack;
         if (track && track.has_cover) {
@@ -136,6 +140,7 @@
 
   function hide() {
     overlayEl.classList.remove('open');
+    _vocalUi = null;
     _hideSubmenu();
     document.dispatchEvent(new CustomEvent('context-menu-closed'));
     setTimeout(function () {
@@ -259,6 +264,122 @@
     submenuEl.style.display = 'flex';
     _cancelSubmenuHide();
     _positionSubmenu(itemEl);
+  }
+
+  // ── 正在播放「更多」菜单里的人声控制 ──────────────────────────────
+  function _vocalStatusText() {
+    var st = _vocal.status;
+    if (!st || !_vocal.enabled) return '';
+    switch (st.state) {
+      case 'center': return App.i18n.t('np.vocal.center');
+      case 'loading-model': return App.i18n.t('np.vocal.loadingModel');
+      case 'separating':
+        return App.i18n.t('np.vocal.separating', { pct: Math.round((st.progress || 0) * 100) });
+      case 'model': return App.i18n.t('np.vocal.model');
+      case 'unavailable': return App.i18n.t('np.vocal.unavailable');
+      case 'mono': return App.i18n.t('np.vocal.mono');
+      default: return '';
+    }
+  }
+
+  function _syncVocalUi() {
+    if (!_vocalUi) return;
+    if (!_vocalUi.toggle.isConnected) { _vocalUi = null; return; }
+    var volume = Math.max(0, Math.min(100, _vocal.volume));
+    _vocalUi.toggle.checked = _vocal.enabled;
+    _vocalUi.slider.value = String(volume);
+    _vocalUi.slider.style.setProperty('--slider-val', volume + '%');
+    _vocalUi.value.textContent = volume + '%';
+    _vocalUi.volumeRow.classList.toggle('is-off', !_vocal.enabled);
+    _vocalUi.status.textContent = _vocalStatusText();
+  }
+
+  function _buildVocalSection() {
+    var frag = document.createDocumentFragment();
+
+    var toggleRow = document.createElement('div');
+    toggleRow.className = 'context-menu-item context-menu-vocal-toggle';
+    toggleRow.innerHTML =
+      '<span class="material-symbols-rounded">mic</span>' +
+      '<div class="context-menu-vocal-text">' +
+        '<span class="context-menu-text">' + App.utils.esc(App.i18n.t('np.vocalControl')) + '</span>' +
+        '<span class="context-menu-vocal-status"></span>' +
+      '</div>' +
+      '<label class="toggle toggle--sm context-menu-vocal-switch">' +
+        '<input type="checkbox">' +
+        '<div class="toggle-track"></div>' +
+        '<div class="toggle-thumb"></div>' +
+      '</label>';
+
+    var toggleInput = toggleRow.querySelector('input');
+    toggleInput.addEventListener('click', function (e) { e.stopPropagation(); });
+    toggleInput.addEventListener('change', function () {
+      _vocal.enabled = !!toggleInput.checked;
+      if (!_vocal.enabled) _vocal.status = null;
+      _syncVocalUi();
+      App.utils.call('set_vocal_control', _vocal.enabled);
+    });
+    toggleRow.addEventListener('click', function () {
+      toggleInput.checked = !toggleInput.checked;
+      toggleInput.dispatchEvent(new Event('change'));
+    });
+
+    var volumeRow = document.createElement('div');
+    volumeRow.className = 'context-menu-item context-menu-vocal-volume';
+    volumeRow.innerHTML =
+      '<div class="context-menu-vocal-vol-head">' +
+        '<span class="material-symbols-rounded">graphic_eq</span>' +
+        '<span class="context-menu-text">' + App.utils.esc(App.i18n.t('np.vocalVolume')) + '</span>' +
+        '<span class="context-menu-value context-menu-vocal-vol-value"></span>' +
+      '</div>' +
+      '<input type="range" class="settings-slider context-menu-vocal-slider" min="0" max="100" step="1">';
+
+    var slider = volumeRow.querySelector('input');
+    var valueEl = volumeRow.querySelector('.context-menu-vocal-vol-value');
+    volumeRow.addEventListener('click', function (e) { e.stopPropagation(); });
+    slider.addEventListener('input', function () {
+      var v = parseInt(slider.value, 10);
+      if (!isFinite(v)) v = 100;
+      _vocal.volume = v;
+      slider.style.setProperty('--slider-val', v + '%');
+      valueEl.textContent = v + '%';
+      if (window.__audioEngine && window.__audioEngine.setVocalVolume) {
+        window.__audioEngine.setVocalVolume(v / 100);
+      }
+    });
+    slider.addEventListener('change', function () {
+      App.utils.call('set_vocal_volume', _vocal.volume);
+    });
+
+    frag.appendChild(toggleRow);
+    frag.appendChild(volumeRow);
+
+    _vocalUi = {
+      toggle: toggleInput,
+      slider: slider,
+      value: valueEl,
+      status: toggleRow.querySelector('.context-menu-vocal-status'),
+      volumeRow: volumeRow,
+    };
+    return frag;
+  }
+
+  // 打开菜单时补一次设备侧状态：settings 里是持久值，引擎里是实时分离状态
+  function _loadVocalState() {
+    var ae = window.__audioEngine;
+    if (ae && typeof ae.getVocalStatus === 'function') {
+      _vocal.status = ae.getVocalStatus();
+    }
+    _syncVocalUi();
+    App.utils.call('get_settings').then(function (res) {
+      var s = null;
+      try { s = JSON.parse(res); } catch (e) { s = null; }
+      if (!s || !_vocalUi) return;
+      _vocal.enabled = !!s.vocal_control;
+      var v = parseInt(s.vocal_volume, 10);
+      _vocal.volume = isFinite(v) ? Math.max(0, Math.min(100, v)) : 100;
+      _syncVocalUi();
+    }).catch(function () { });
   }
 
   var NP_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -475,6 +596,7 @@
     opts = opts || {};
     var isNp = opts.mode === 'nowPlaying';
     menuContainer.innerHTML = '';
+    _vocalUi = null;
     _hideSubmenu();
 
     var selectedTracks = [];
@@ -585,6 +707,10 @@
       items.push({ id: 'add_to_playlist', icon: 'playlist_add', text: App.i18n.t('cm.addToPlaylist'), hasSubmenu: true });
     }
 
+    if (!isMulti) {
+      items.push({ id: 'view_artwork', icon: 'album', text: App.i18n.t('cm.viewAlbumArt') });
+    }
+
     if (!isMulti && !hasExternal) {
       if (track.album) {
         items.push({ id: 'open_album', icon: 'album', text: App.i18n.t('cm.openAlbum', { name: track.album }) });
@@ -636,6 +762,8 @@
       if (App.navigate && trackArtists && trackArtists.length === 1) {
         App.navigate('artists', { artist: trackArtists[0] });
       }
+    } else if (item.id === 'view_artwork') {
+      App.artworkViewer.openTrack(track);
     } else if (item.id === 'copy_path') {
       if (isMulti) {
         var paths = selectedTracks.map(function (t) { return t.path; });
@@ -706,6 +834,7 @@
       if (QUICK_IDS[item.id]) return;
       const el = document.createElement('div');
       el.className = 'context-menu-item';
+      el.dataset.itemId = item.id;
       if (item.hasSubmenu) el.classList.add('has-submenu');
 
       const arrowHtml = item.hasSubmenu
@@ -756,10 +885,22 @@
       list.appendChild(el);
     });
 
+    // 人声控制放在收藏之后、曲目操作之前：属于播放控制，不与文件操作混在一起
+    // 移动端走原生播放器，不启用 WebAudio UVR 人声分离
+    var showVocalControl = isNp && !window.__CARMINIUM_MOBILE__;
+    if (showVocalControl) {
+      var vocalAnchor = list.querySelector(
+        '[data-item-id="add_to_playlist"], [data-item-id="view_artwork"], [data-item-id="copy_path"]');
+      list.insertBefore(_buildVocalSection(), vocalAnchor || null);
+    }
+
     // 正在播放页的入口就在曲目信息旁，再放一遍封面/标题纯属重复
     if (!isNp) list.insertBefore(header, list.firstChild);
     menuContainer.appendChild(list);
+    if (showVocalControl) _syncVocalUi();
     _menuTint(menuContainer, track.has_cover ? window.coverUrl(track.id, 128) : '');
+
+    if (showVocalControl) _loadVocalState();
 
     overlayEl.style.display = 'block';
     requestAnimationFrame(function () {
@@ -861,6 +1002,7 @@
     list.className = 'context-menu-list md-seglist';
 
     var items = [
+      { id: 'album_view_art', icon: 'album', text: App.i18n.t('cm.viewAlbumArt') },
       { id: 'album_play', icon: 'play_arrow', text: App.i18n.t('cm.playAlbum'), color: 'var(--md-primary)' },
       { id: 'album_add_to_playlist', icon: 'playlist_add', text: App.i18n.t('cm.addAlbumToPlaylist'), hasSubmenu: true },
       { id: 'album_open_artist', icon: 'person', text: App.i18n.t('cm.openArtist', { name: albumArtist }) },
@@ -900,7 +1042,9 @@
       el.addEventListener('click', function () {
         if (item.hasSubmenu) return;
         hide();
-        if (item.id === 'album_play') {
+        if (item.id === 'album_view_art') {
+          App.artworkViewer.openAlbum(album);
+        } else if (item.id === 'album_play') {
           if (tracks.length > 0) {
             App.backend.play_from_list(JSON.stringify(tracks), 0);
           }
@@ -947,6 +1091,7 @@
     list.className = 'context-menu-list md-seglist';
 
     var items = [
+      { id: 'view_cover_design', icon: 'album', text: App.i18n.t('cm.viewAlbumArt') },
       { id: 'copy_cover', icon: 'content_copy', text: App.i18n.t('cm.copyCover') },
       { id: 'open_cover_browser', icon: 'open_in_new', text: App.i18n.t('cm.openCoverInBrowser') },
     ];
@@ -966,7 +1111,9 @@
 
       el.addEventListener('click', function () {
         hide();
-        if (item.id === 'copy_cover') {
+        if (item.id === 'view_cover_design') {
+          App.artworkViewer.openTrack(track);
+        } else if (item.id === 'copy_cover') {
           _copyCoverToClipboard(coverUrl);
         } else if (item.id === 'open_cover_browser') {
           window.open(coverUrl, '_blank');
@@ -1024,9 +1171,83 @@
       });
   }
 
+  function showArtist(x, y, artist, imageUrl) {
+    menuContainer.innerHTML = '';
+    _hideSubmenu();
+
+    var name = typeof artist === 'string' ? artist : ((artist && artist.name) || '');
+    var tintUrl = imageUrl || ((name && window.artistImageUrl) ? window.artistImageUrl(name) : '');
+
+    var list = document.createElement('div');
+    list.className = 'context-menu-list md-seglist';
+
+    var items = [
+      { id: 'view_artist_art', icon: 'person', text: App.i18n.t('cm.viewArtistArt') },
+    ];
+
+    items.forEach(function (item) {
+      var el = document.createElement('div');
+      el.className = 'context-menu-item';
+
+      el.innerHTML =
+        '<span class="material-symbols-rounded">' + item.icon + '</span>' +
+        '<span class="context-menu-text">' + App.utils.esc(item.text) + '</span>';
+
+      el.addEventListener('mouseenter', function () {
+        _armSubmenuHide();
+      });
+
+      el.addEventListener('click', function () {
+        hide();
+        if (item.id === 'view_artist_art') {
+          App.artworkViewer.openArtist(name, imageUrl);
+        }
+      });
+      list.appendChild(el);
+    });
+
+    menuContainer.appendChild(list);
+    _menuTint(menuContainer, tintUrl);
+
+    overlayEl.style.display = 'block';
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        overlayEl.classList.add('open');
+      });
+    });
+
+    var rect = menuContainer.getBoundingClientRect();
+    var posX = x;
+    var posY = y;
+    if (posX + rect.width > window.innerWidth) posX = window.innerWidth - rect.width - 16;
+    if (posY + rect.height > window.innerHeight) posY = window.innerHeight - rect.height - 16;
+    if (posX < 8) posX = 8;
+    if (posY < 8) posY = 8;
+
+    menuContainer.style.left = posX + 'px';
+    menuContainer.style.top = posY + 'px';
+    _setMenuOrigin(posX, posY, menuContainer.offsetWidth, menuContainer.offsetHeight, x, y);
+  }
+
   cm.init = init;
   cm.hide = hide;
   cm.showAlbum = showAlbum;
+  cm.showArtist = showArtist;
+  // settings_changed / 引擎状态回传：菜单开着时直接同步到人声控制那两行
+  cm.onVocalSettings = function (s) {
+    if (!s) return;
+    if (s.vocal_control !== undefined) _vocal.enabled = !!s.vocal_control;
+    if (s.vocal_volume !== undefined) {
+      var v = parseInt(s.vocal_volume, 10);
+      if (isFinite(v)) _vocal.volume = Math.max(0, Math.min(100, v));
+    }
+    if (!_vocal.enabled) _vocal.status = null;
+    _syncVocalUi();
+  };
+  cm.setVocalStatus = function (status) {
+    _vocal.status = status || null;
+    _syncVocalUi();
+  };
   // 正在播放页「更多」入口：去掉播放类条目，换成播放控制类
   cm.showNowPlaying = function (anchorRect, track) {
     if (!track) return;

@@ -72,6 +72,9 @@ class MusicPlayer extends EventEmitter {
 
     this._webAudioEnabled = false;
 
+    this._vocalControl = settings ? !!settings.get('vocal_control', false) : false;
+    this._vocalVolume = settings ? (parseInt(settings.get('vocal_volume', 100), 10) || 100) : 100;
+
     this._preloadDelayTimer = null;
     this._queueChangedDelayTimer = null;
 
@@ -86,6 +89,8 @@ class MusicPlayer extends EventEmitter {
       this.emit('audio_control', JSON.stringify({ action: 'set_crossfade_duration', ms: this._crossfadeDurationMs }));
       this.emit('audio_control', JSON.stringify({ action: 'set_output_sink', nullSink: this._exclusive }));
       this.setSpatialEnabled(this._spatialEnabled);
+      this.setVocalControl(this._vocalControl);
+      this.setVocalVolume(this._vocalVolume);
     }
   }
 
@@ -93,6 +98,24 @@ class MusicPlayer extends EventEmitter {
     this._spatialEnabled = !!enabled;
     if (this._renderer && typeof this._renderer.setSpatialEnabled === 'function') {
       this._renderer.setSpatialEnabled(this._spatialEnabled);
+    }
+  }
+
+  setVbeEnabled(enabled) {
+    if (this._renderer && typeof this._renderer.setVbeEnabled === 'function') {
+      this._renderer.setVbeEnabled(!!enabled);
+    }
+  }
+
+  setVbeParams(params) {
+    if (this._renderer && typeof this._renderer.setVbeParams === 'function') {
+      this._renderer.setVbeParams(params);
+    }
+  }
+
+  resetVbe() {
+    if (this._renderer && typeof this._renderer.resetVbe === 'function') {
+      this._renderer.resetVbe();
     }
   }
 
@@ -278,6 +301,43 @@ class MusicPlayer extends EventEmitter {
     }
 
     this._playAt(startIndex);
+    this._emitQueueChanged();
+  }
+
+  // 同 playTracks，但直接从指定进度起播；年度故事的每一幕都靠它
+  // 跳到曲目的「过渡点」，同时让整条播放状态走真实播放器。
+  playTracksAt(tracks, startIndex = 0, positionMs = 0, startPaused = false) {
+    this._original_queue = [...tracks];
+    this._queue = [...tracks];
+    this._shuffle_history = [];
+
+    const index = Math.max(0, Math.min(startIndex, this._queue.length - 1));
+    this._current_index = index;
+    if (this._shuffle) this._shuffle_history.push(index);
+    const start = Math.max(0, Number(positionMs) || 0);
+    this._fe_position = start;
+    this._fe_state = startPaused ? 'paused' : 'stopped';
+
+    if (!startPaused) {
+      this._playNative(this._queue[index], false, start);
+    } else {
+      // 与 restoreState 的暂停恢复保持一致的收尾：定位、暂停、停掉解码线程。
+      this._playNative(this._queue[index], true, start).then(() => {
+        if (this._renderer && this._renderer.isInitialized) {
+          if (start > 0) {
+            this._renderer.seek(start);
+            this.emit('audio_control', JSON.stringify({
+              action: 'seek',
+              positionMs: start,
+              durationMs: this._fe_duration || 0,
+            }));
+          }
+          this._renderer.pause();
+          this._renderer.suspendDecoders();
+          this.emit('state_changed', 'paused');
+        }
+      });
+    }
     this._emitQueueChanged();
   }
 
@@ -1035,6 +1095,19 @@ class MusicPlayer extends EventEmitter {
     this._fe_volume = level;
     this.emit('audio_control', JSON.stringify({ action: 'set_volume', level: level / 100 }));
     this.emit('volume_changed', level);
+  }
+
+  // 人声控制：真正的 DSP 在渲染侧（AudioEngine），这里只做转发 + 记住状态，
+  // 上下文重建/切歌后渲染侧重新请求设置时能拿到一致的值。
+  setVocalControl(enabled) {
+    this._vocalControl = !!enabled;
+    this.emit('audio_control', JSON.stringify({ action: 'set_vocal_control', enabled: this._vocalControl }));
+  }
+
+  setVocalVolume(level) {
+    level = Math.max(0, Math.min(100, parseInt(level, 10) || 0));
+    this._vocalVolume = level;
+    this.emit('audio_control', JSON.stringify({ action: 'set_vocal_volume', level: level / 100 }));
   }
 
 

@@ -44,6 +44,8 @@ PATTERNS = [
     re.compile(r"""(?:buttonI|i)con:\s*'([a-z][a-z0-9_]*)'"""),
     # squeezeIcon(el, 'icon_name')
     re.compile(r"""squeezeIcon\([^,]+,\s*'([a-z][a-z0-9_]*)'"""),
+    # 托盘菜单：makeRow(action, 'icon_name', …) / makeTile(action, 'icon_name', …)
+    re.compile(r"""(?:makeRow|makeTile)\([^,]+,\s*'([a-z][a-z0-9_]*)'"""),
 ]
 
 # 动态拼接/条件分支里出现的图标（提取器抓不到的保底）
@@ -64,7 +66,8 @@ EXTRAS = {
     'bug_report', 'open_in_new', 'create_new_folder',
     'chevron_right', 'arrow_back', 'arrow_forward', 'arrow_drop_down',
     'expand_more', 'expand_less', 'fullscreen', 'crop_free',
-    'picture_in_picture', 'dock_to_right', 'dock_to_bottom', 'horizontal_rule',
+    'picture_in_picture', 'dock_to_right', 'horizontal_rule',
+    'dock_to_bottom', 'open_in_full', 'power_settings_new',
     'audio_file', 'library_music', 'abc', 'blur_on', 'format_size',
     'format_align_center', 'schedule', 'auto_awesome', 'album',
     'person', 'lyrics', 'skip_previous', 'skip_next', 'check_circle',

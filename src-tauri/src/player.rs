@@ -177,7 +177,36 @@ impl PlayerState {
             }
         }
 
-        self.start_current_track(app, db);
+        self.start_current_track_with_options(app, db, 0.0, false);
+    }
+
+    pub fn play_tracks_at<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        db: &Arc<LibraryDb>,
+        mut tracks: Vec<Track>,
+        start_index: usize,
+        position_ms: f64,
+        paused: bool,
+    ) {
+        if tracks.is_empty() {
+            return;
+        }
+        for t in tracks.iter_mut() {
+            if t.lyrics.is_none() || t.path.is_empty() {
+                if let Ok(Some(full)) = db.get_track(&t.id) {
+                    *t = full;
+                }
+            }
+        }
+        let clamped_idx = start_index.min(tracks.len() - 1);
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.original_queue = tracks.clone();
+            inner.queue = tracks;
+            inner.current_index = clamped_idx as isize;
+        }
+        self.start_current_track_with_options(app, db, position_ms.max(0.0), paused);
     }
 
     pub fn play_queue_at<R: Runtime>(
@@ -193,7 +222,36 @@ impl PlayerState {
             }
             inner.current_index = index as isize;
         }
-        self.start_current_track(app, db);
+        self.start_current_track_with_options(app, db, 0.0, false);
+    }
+
+    pub fn play_tracks_at<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        db: &Arc<LibraryDb>,
+        mut tracks: Vec<Track>,
+        start_index: usize,
+        position_ms: f64,
+        paused: bool,
+    ) {
+        if tracks.is_empty() {
+            return;
+        }
+        for t in tracks.iter_mut() {
+            if t.lyrics.is_none() || t.path.is_empty() {
+                if let Ok(Some(full)) = db.get_track(&t.id) {
+                    *t = full;
+                }
+            }
+        }
+        let clamped_idx = start_index.min(tracks.len() - 1);
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.original_queue = tracks.clone();
+            inner.queue = tracks;
+            inner.current_index = clamped_idx as isize;
+        }
+        self.start_current_track_with_options(app, db, position_ms.max(0.0), paused);
     }
 
     pub fn play<R: Runtime>(&self, app: &AppHandle<R>, db: &Arc<LibraryDb>) {
@@ -463,14 +521,24 @@ impl PlayerState {
     }
 
     fn start_current_track<R: Runtime>(&self, app: &AppHandle<R>, db: &Arc<LibraryDb>) {
+        self.start_current_track_with_options(app, db, 0.0, false);
+    }
+
+    fn start_current_track_with_options<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        db: &Arc<LibraryDb>,
+        start_position_ms: f64,
+        paused: bool,
+    ) {
         let track = {
             let mut inner = self.inner.lock().unwrap();
             if inner.current_index < 0 || (inner.current_index as usize) >= inner.queue.len() {
                 return;
             }
             let t = inner.queue[inner.current_index as usize].clone();
-            inner.state = "playing".to_string();
-            inner.position_ms = 0.0;
+            inner.state = if paused { "paused" } else { "playing" }.to_string();
+            inner.position_ms = start_position_ms.max(0.0);
             inner.duration_ms = t.duration_ms as f64;
             t
         };
@@ -494,8 +562,12 @@ impl PlayerState {
             url,
             headers,
             metadata: metadata.clone(),
-            start_position_ms: None,
-            auto_play: Some(true),
+            start_position_ms: if start_position_ms > 0.0 {
+                Some(start_position_ms)
+            } else {
+                None
+            },
+            auto_play: Some(!paused),
         });
 
         // If Subsonic track has no local cached cover yet, fetch in background and refresh lockscreen
@@ -518,14 +590,17 @@ impl PlayerState {
             });
         }
 
-        db.record_play(&track.id);
+        if !paused {
+            db.record_play(&track.id);
+        }
         let liked = db.is_track_liked(&track.id);
         let track_json = serde_json::to_string(&track).unwrap_or_else(|_| "{}".to_string());
+        let state_str = if paused { "paused" } else { "playing" };
 
         emit_bridge(app, "track_changed", json!(track_json));
-        emit_bridge(app, "playback_state_changed", json!("playing"));
+        emit_bridge(app, "playback_state_changed", json!(state_str));
         emit_bridge(app, "duration_changed", json!(track.duration_ms));
-        emit_bridge(app, "position_changed", json!(0));
+        emit_bridge(app, "position_changed", json!(start_position_ms.max(0.0)));
         emit_bridge(app, "liked_changed", json!(liked));
         self.emit_queue_changed(app);
         let hist_json = serde_json::to_string(&db.get_play_history(200).unwrap_or_default())

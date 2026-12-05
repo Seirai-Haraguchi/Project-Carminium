@@ -7,6 +7,7 @@
   <meta name="description" content="Carminium — 本地音乐播放器">
 
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="m3e_loading.css">
   <link rel="stylesheet" href="ios.css">
 </head>
 <body>
@@ -21,6 +22,12 @@
         <div class="title-bar-title-wrap">
           <span class="title-bar-title">Project Carminium</span>
           <span class="title-bar-version" id="title-bar-version"></span>
+        </div>
+        <div class="title-bar-busy" id="title-bar-busy" aria-hidden="true">
+          <span class="m3-loading" aria-hidden="true">
+            <svg viewBox="-13 -13 26 26" focusable="false"><g><path class="m3-loading-shape"></path></g></svg>
+          </span>
+          <span class="title-bar-busy-label" data-i18n="title.busy">忙</span>
         </div>
       </div>
       <div class="title-bar-center" id="title-bar-gamepad-hints" style="display:none;"></div>
@@ -415,19 +422,6 @@
     </aside>
 
     <div class="mini-player" id="mini-player">
-      <div class="mini-player-left">
-        <div class="mini-player-cover">
-          <span class="material-symbols-rounded mini-player-cover-icon" id="mini-cover-icon">music_note</span>
-          <img id="mini-cover-img" src="" alt="" crossorigin="anonymous" style="display:none">
-        </div>
-        <div class="mini-player-info">
-          <div class="mini-player-title" id="mini-title">未在播放</div>
-          <div class="mini-player-artist" id="mini-artist">—</div>
-        </div>
-        <button class="mini-btn mini-btn-like" id="mini-btn-like" data-i18n-title="np.like" data-i18n-aria-label="np.like">
-          <span class="material-symbols-rounded">favorite</span>
-        </button>
-      </div>
       <div class="mini-player-progress-inline" id="mini-player-progress-inline">
         <span class="mini-time mini-time-cur" id="mini-time-cur">0:00</span>
 
@@ -439,28 +433,49 @@
               <div class="np-progress-thumb" id="mini-progress-thumb"></div>
             </div>
           </div>
-
-          <div class="mini-lrc" id="mini-lrc" aria-hidden="true"></div>
         </div>
+
         <span class="mini-time mini-time-dur" id="mini-time-dur">
 
           <span class="mini-time-rem" id="mini-time-rem">-0:00</span>
           <span class="mini-time-joined"><span id="mini-time-joined-cur">0:00</span><span class="mini-time-sep">/</span><span id="mini-time-joined-rem">-0:00</span></span>
         </span>
       </div>
-      <div class="mini-player-controls">
-        <button class="mini-btn" id="mini-btn-prev" data-i18n-title="np.prev">
-          <span class="material-symbols-rounded">skip_previous</span>
-        </button>
-        <button class="mini-btn-play" id="mini-btn-play" data-i18n-title="np.playPause">
-          <span class="material-symbols-rounded" id="mini-play-icon">play_arrow</span>
-        </button>
-        <button class="mini-btn" id="mini-btn-next" data-i18n-title="np.next">
-          <span class="material-symbols-rounded">skip_next</span>
-        </button>
-        <button class="mini-btn-expand" id="mini-btn-expand" data-i18n-title="np.miniExpand">
-          <span class="material-symbols-rounded">expand_less</span>
-        </button>
+
+      <div class="mini-player-main">
+        <div class="mini-player-left">
+          <div class="mini-player-cover">
+            <span class="material-symbols-rounded mini-player-cover-icon" id="mini-cover-icon">music_note</span>
+            <img id="mini-cover-img" src="" alt="" crossorigin="anonymous" style="display:none">
+          </div>
+          <div class="mini-player-info">
+            <div class="mini-player-title" id="mini-title">未在播放</div>
+            <div class="mini-player-artist" id="mini-artist">—</div>
+          </div>
+        </div>
+
+        <div class="mini-player-center" id="mini-player-center">
+          <div class="mini-player-controls">
+            <button class="mini-btn" id="mini-btn-prev" data-i18n-title="np.prev">
+              <span class="material-symbols-rounded">skip_previous</span>
+            </button>
+            <button class="mini-btn-play" id="mini-btn-play" data-i18n-title="np.playPause">
+              <span class="material-symbols-rounded" id="mini-play-icon">play_arrow</span>
+            </button>
+            <button class="mini-btn" id="mini-btn-next" data-i18n-title="np.next">
+              <span class="material-symbols-rounded">skip_next</span>
+            </button>
+          </div>
+
+          <div class="mini-lrc" id="mini-lrc" aria-hidden="true"></div>
+        </div>
+
+        <div class="mini-player-right">
+          <div class="np-secondary-controls mini-secondary-controls" id="mini-secondary-controls"></div>
+          <button class="mini-btn-expand" id="mini-btn-expand" data-i18n-title="np.miniExpand">
+            <span class="material-symbols-rounded">expand_less</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -488,6 +503,8 @@
 
   <script src="titlebar.js"></script>
 
+  <script src="busy.js"></script>
+
   <script src="i18n.js"></script>
 
   <script src="marquee.js"></script>
@@ -496,12 +513,14 @@
   <script src="color/color_spec.js"></script>
 
   <script src="pages/utils.js"></script>
+  <script src="pages/artwork_viewer.js"></script>
 
   <script src="pages/az_index.js"></script>
   <script src="pages/card_color.js"></script>
   <script src="pages/context_menu.js"></script>
   <script src="pages/now_playing.js"></script>
   <script src="pages/your_mix.js"></script>
+  <script src="pages/yearly_report.js"></script>
   <script src="pages/search.js"></script>
   <script src="pages/music.js"></script>
   <script src="pages/albums.js"></script>
@@ -518,6 +537,7 @@
   <script src="audio_buffer_cache.js"></script>
   <script src="cover_cache.js"></script>
     <script src="time_stretch.js"></script>
+    <script src="vocal_separator.js"></script>
     <script src="audio_engine.js"></script>
 
   <script src="automix_planner.js"></script>

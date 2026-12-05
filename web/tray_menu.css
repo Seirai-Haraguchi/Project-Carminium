@@ -1,0 +1,176 @@
+/* ── 托盘弹出菜单 ──────────────────────────────────────────────────────
+   结构完全复用程序内的浮层菜单壳：.mdx（取色光晕 + 底板）+ .md-seglist（行＝卡）
+   + .context-menu-header / .context-menu-item / .mini-btn*。
+   这里只写「窗口侧」的差异，不要另造一套菜单外观。
+   🔴 透明窗口读不到桌面像素，backdrop-filter 在它下面无效 → 底板必须是实色
+      （原生托盘菜单也是实心的），光晕仍由 --mdx-tint 上色。 */
+
+html,
+body {
+  height: auto;
+  min-height: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+body.tray-body {
+  display: block;
+  margin: 0;
+  /* 与 electron/tray.js 的 POPUP_PADDING 一致：给 elevation3 阴影留出窗口内空间 */
+  padding: 18px;
+  background: transparent !important;
+  opacity: 0;
+  transition: opacity 110ms cubic-bezier(0.2, 0, 0, 1);
+  user-select: none;
+  cursor: default;
+  -webkit-app-region: no-drag;
+  font-family: var(--ui-font);
+  color: var(--md-on-surface);
+}
+body.tray-body.is-shown {
+  opacity: 1;
+}
+
+/* 透明窗口读不到桌面 → 底板与行都必须接近不透明（原生菜单同理）。
+   行用「比底板高一档」的容器色，保证在没有背景可回读的情况下，
+   分段列表「行＝卡」的形状语言仍然读得出来（程序内菜单靠模糊内容托底，
+   这里只能靠明度差）。 */
+:root .mdx {
+  --md-comp-mdx-plate: color-mix(in srgb, var(--md-surface-container) 94%, transparent);
+  --md-comp-mdx-row: color-mix(in srgb, var(--md-surface-container-highest) 96%, transparent);
+  --md-comp-mdx-aura-opacity: 0.9;
+}
+
+.tray-shell {
+  width: 300px;
+  transform: scale(0.97);
+  transform-origin: 50% 100%;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+body.tray-body.is-shown .tray-shell {
+  transform: scale(1);
+}
+
+/* 分组之间断开 8px：同色系两块卡贴 2px 会读成一整块 */
+.tray-shell .md-seglist + .md-seglist {
+  margin-top: 8px;
+}
+
+/* ── 曲目卡（信息 + 进度 + 播放控件同卡） ─────────────────────────────
+   版面对齐迷你播放器：上面一行封面/标题，中间正在播放页那条波形进度，
+   下面一排播放控件。整卡不是菜单项，所以不加 hover 状态层。 */
+.tray-np {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.mdx .md-seglist > .tray-np:hover,
+.mdx .md-seglist > .tray-np:active {
+  background-color: var(--md-comp-mdx-row);
+}
+.tray-np-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+}
+.tray-np-top img,
+.tray-np-top .cm-cover-placeholder {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.tray-np .context-menu-info {
+  min-width: 0;
+}
+.tray-np-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 2px;
+}
+.tray-np-artist {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--md-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tray-np.is-empty {
+  cursor: default;
+}
+
+/* 进度区：直接吃「正在播放」页的 .np-progress-wrap / -bar / -track / -fill / -time-row
+   （波形 mask + 右端 stop 点 + 播放时的横向流动 + 左已播/右剩余的时间行），
+   尺寸与迷你播放器那条一致（.mini-progress-bar 只把 margin-bottom 归零），
+   只是不可拖动、没有 thumb。 */
+.tray-progress-wrap {
+  padding: 0;
+  margin-top: 3px;
+}
+.tray-progress-wrap .np-time-row {
+  padding: 0 2px;
+}
+.tray-progress.np-progress-bar {
+  height: 24px;
+  margin-bottom: 0;
+  cursor: default;
+  pointer-events: none;
+}
+.tray-progress-wrap .np-progress-fill {
+  transition: width 240ms linear;
+}
+
+/* 无曲目时的占位封面 */
+.tray-cover-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background: color-mix(in srgb, var(--md-on-surface-variant) 22%, transparent);
+  color: var(--md-on-surface-variant);
+}
+.tray-cover-empty .material-symbols-rounded {
+  font-size: 22px;
+  color: inherit;
+}
+
+/* ── 播放控件行（在曲目卡内部） ─────────────────────────────────────────
+   直接复用程序里迷你播放器的按钮（.mini-btn 圆形 40 / .mini-btn-play 胶囊
+   primary 80×46 / .mini-btn-like 透明底），形态、配色、状态（playing 形状、
+   liked 红心）全部与主界面一致；按钮自带形状，这一行不铺底色。 */
+.tray-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* 焦点环：程序化 focus() 会带出 Chromium 的默认描边（accent 色、随 DPI 放大），
+   先一律抹掉；只有真的按了方向键/Tab 才由 .keyboard-nav 补回 M3 描边 */
+.tray-shell .tray-np:focus,
+.tray-shell .context-menu-item:focus,
+.tray-shell .mini-btn:focus,
+.tray-shell .mini-btn-play:focus {
+  outline: none;
+}
+body.keyboard-nav .tray-shell .context-menu-item:focus,
+body.keyboard-nav .tray-shell .mini-btn:focus,
+body.keyboard-nav .tray-shell .mini-btn-play:focus,
+body.keyboard-nav .tray-shell .tray-np:focus {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+body.keyboard-nav .tray-shell .context-menu-item:focus {
+  outline-offset: -2px;
+}

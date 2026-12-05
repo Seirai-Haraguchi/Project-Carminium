@@ -288,6 +288,25 @@ pub async fn dispatch_bridge<R: Runtime>(
             }
             Value::Null
         }
+        "play_tracks_at" => {
+            let raw = arg_str(&args, 0);
+            let index = arg_i64(&args, 1, 0).max(0) as usize;
+            let position_ms = arg_f64(&args, 2, 0.0).max(0.0);
+            let paused = arg_bool(&args, 3, false);
+            if let Ok(tracks) = serde_json::from_str::<Vec<Track>>(&raw) {
+                player.play_tracks_at(&app, &db, tracks, index, position_ms, paused);
+            }
+            Value::Null
+        }
+        "resolve_playable_path" => {
+            let track_val = args.first().cloned().unwrap_or(Value::Null);
+            let path = track_val
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            Value::String(path)
+        }
         "play" => {
             player.play(&app, &db);
             Value::Null
@@ -459,6 +478,24 @@ pub async fn dispatch_bridge<R: Runtime>(
             Value::Null
         }
         "get_play_stats" => dump(&db.get_play_stats(&sep).unwrap_or_else(|_| json!({}))),
+        "get_yearly_report" => {
+            let year_str = arg_str(&args, 0);
+            let year = year_str.parse::<i32>().unwrap_or(2026);
+            dump(&db.get_yearly_report(year).unwrap_or_else(|_| json!({})))
+        }
+        "ensure_recap_playlist" => {
+            let name = arg_str(&args, 0);
+            let raw_ids = arg_str(&args, 1);
+            let ids: Vec<String> = serde_json::from_str(&raw_ids).unwrap_or_default();
+            let res = db
+                .ensure_recap_playlist(&name, &ids)
+                .unwrap_or(None)
+                .unwrap_or(Value::Null);
+            if !res.is_null() {
+                emit_playlists_changed(&app, &db);
+            }
+            dump(&res)
+        }
         "get_daily_mixes" => dump(&db.get_daily_mixes(&sep).unwrap_or_default()),
         "get_explore_tracks" => dump(&db.get_explore_tracks(30).unwrap_or_else(|_| json!({}))),
         "get_similar_recommendations" => dump(&Vec::<Value>::new()),

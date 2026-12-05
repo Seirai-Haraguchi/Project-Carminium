@@ -16,13 +16,13 @@
   }
 
   var STEPS = [
-    { id: 'welcome',      icon: 'rocket_launch' },
-    { id: 'language',     icon: 'translate' },
-    { id: 'library',      icon: 'folder_open' },
-    { id: 'personalize',  icon: 'palette' },
-    { id: 'audio',        icon: 'headphones' },
-    { id: 'automation',   icon: 'tune' },
-    { id: 'start',        icon: 'play_circle' },
+    { id: 'welcome' },
+    { id: 'language' },
+    { id: 'library' },
+    { id: 'personalize' },
+    { id: 'audio' },
+    { id: 'automation' },
+    { id: 'start' },
   ];
 
   var ROW_ICONS = {
@@ -54,11 +54,11 @@
   }
 
   var LANGUAGES = [
-    { value: 'zh-CN', flag: '🇨🇳', native: '简体中文',    english: 'Simplified Chinese' },
-    { value: 'zh-TW', flag: '🇨🇳', native: '繁體中文',    english: 'Traditional Chinese' },
-    { value: 'ja',    flag: '🇯🇵', native: '日本語',      english: 'Japanese' },
-    { value: 'en',    flag: '🇬🇧', native: 'English',     english: 'English' },
-    { value: 'ru',    flag: '🇷🇺', native: 'Русский',     english: 'Russian' },
+    { value: 'zh-CN', native: '简体中文',  english: 'Simplified Chinese' },
+    { value: 'zh-TW', native: '繁體中文',  english: 'Traditional Chinese' },
+    { value: 'ja',    native: '日本語',    english: 'Japanese' },
+    { value: 'en',    native: 'English',   english: 'English' },
+    { value: 'ru',    native: 'Русский',   english: 'Russian' },
   ];
 
   var COLOR_SCHEMES = [
@@ -116,19 +116,23 @@
 
     _container.innerHTML =
       '<div class="onboarding-page">' +
-        '<div class="onboarding-progress" id="ob-progress"></div>' +
-        '<header class="onboarding-header">' +
-          '<div class="onboarding-header-left">' +
-            '<div class="onboarding-header-text">' +
-              '<h1 class="onboarding-title" id="ob-title"></h1>' +
-              '<p class="onboarding-subtitle" id="ob-subtitle"></p>' +
-            '</div>' +
-          '</div>' +
-        '</header>' +
-        '<div class="onboarding-scroll">' +
-          '<div class="onboarding-content" id="ob-content"></div>' +
+        '<div class="onboarding-progress-wrap">' +
+          '<div class="onboarding-progress" id="ob-progress"></div>' +
         '</div>' +
-        '<div class="onboarding-actions" id="ob-actions"></div>' +
+        '<div class="onboarding-scroll">' +
+          '<div class="onboarding-stage">' +
+            '<header class="onboarding-header" id="ob-header">' +
+              '<div class="onboarding-header-text">' +
+                '<h1 class="onboarding-title" id="ob-title"></h1>' +
+                '<p class="onboarding-subtitle" id="ob-subtitle"></p>' +
+              '</div>' +
+            '</header>' +
+            '<div class="onboarding-content" id="ob-content"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="onboarding-actions">' +
+          '<div class="onboarding-actions-inner" id="ob-actions"></div>' +
+        '</div>' +
       '</div>';
 
     _page = _container.querySelector('.onboarding-page');
@@ -146,32 +150,38 @@
     }).join('');
   }
 
-  function _renderStep() {
+  function _renderStep(animate) {
+    if (animate === undefined) animate = true;
     _renderProgress();
     _stopTyping();
     var content = _container.querySelector('#ob-content');
     var actions = _container.querySelector('#ob-actions');
+    var headerEl = _container.querySelector('#ob-header');
     var titleEl = _container.querySelector('#ob-title');
     var subEl = _container.querySelector('#ob-subtitle');
     if (!content || !actions) return;
 
     var step = STEPS[_current];
+    _page.setAttribute('data-step', step.id);
+
     content.innerHTML = '';
     content.classList.remove('onboarding-content--enter');
     actions.innerHTML = '';
 
     switch (step.id) {
-      case 'welcome':     _renderWelcome(content, actions, titleEl, subEl); break;
-      case 'language':    _renderLanguage(content, actions, titleEl, subEl); break;
-      case 'library':     _renderLibrary(content, actions, titleEl, subEl); break;
-      case 'personalize': _renderPersonalize(content, actions, titleEl, subEl); break;
-      case 'audio':       _renderAudio(content, actions, titleEl, subEl); break;
-      case 'automation':  _renderAutomation(content, actions, titleEl, subEl); break;
-      case 'start':       _renderStart(content, actions, titleEl, subEl); break;
+      case 'welcome':     _renderWelcome(content, actions, titleEl, subEl, headerEl); break;
+      case 'language':    _renderLanguage(content, actions, titleEl, subEl, headerEl); break;
+      case 'library':     _renderLibrary(content, actions, titleEl, subEl, headerEl); break;
+      case 'personalize': _renderPersonalize(content, actions, titleEl, subEl, headerEl); break;
+      case 'audio':       _renderAudio(content, actions, titleEl, subEl, headerEl); break;
+      case 'automation':  _renderAutomation(content, actions, titleEl, subEl, headerEl); break;
+      case 'start':       _renderStart(content, actions, titleEl, subEl, headerEl); break;
     }
 
-    void content.offsetWidth;
-    content.classList.add('onboarding-content--enter');
+    if (animate) {
+      void content.offsetWidth;
+      content.classList.add('onboarding-content--enter');
+    }
 
     if (App.i18n && App.i18n.applyToDOM) App.i18n.applyToDOM(_container);
   }
@@ -244,14 +254,17 @@
     });
   }
 
-  function _setTitle(titleKey, subKey, titleEl, subEl) {
-    if (titleKey) {
-      titleEl.textContent = _t(titleKey);
-      titleEl.setAttribute('data-i18n', titleKey);
-      titleEl.style.display = '';
-    } else {
+  function _setTitle(titleKey, subKey, titleEl, subEl, headerEl) {
+    if (!titleKey) {
+      if (headerEl) headerEl.style.display = 'none';
       titleEl.style.display = 'none';
+      subEl.style.display = 'none';
+      return;
     }
+    if (headerEl) headerEl.style.display = '';
+    titleEl.textContent = _t(titleKey);
+    titleEl.setAttribute('data-i18n', titleKey);
+    titleEl.style.display = '';
     if (subKey) {
       subEl.textContent = _t(subKey);
       subEl.setAttribute('data-i18n', subKey);
@@ -334,24 +347,17 @@
     });
   }
 
-  function _obUncheck(content, bind) {
-    var el = content.querySelector('input[type="checkbox"][data-bind="' + bind + '"]');
-    if (el) el.checked = false;
-    if (_settings) _settings[bind] = false;
-  }
-
-
   var WELCOME_LANGS = [
-    { welcome: '欢迎使用',     next: '下一步' },
-    { welcome: '歡迎使用',     next: '下一步' },
-    { welcome: 'ようこそ',     next: '次へ' },
-    { welcome: 'Welcome',      next: 'Next' },
+    { welcome: '欢迎使用',         next: '下一步' },
+    { welcome: '歡迎使用',         next: '下一步' },
+    { welcome: 'ようこそ',         next: '次へ' },
+    { welcome: 'Welcome',          next: 'Next' },
     { welcome: 'Добро пожаловать', next: 'Далее' },
   ];
   var _typingTimer = null;
 
-  function _renderWelcome(content, actions, titleEl, subEl) {
-    _setTitle('', '', titleEl, subEl);
+  function _renderWelcome(content, actions, titleEl, subEl, headerEl) {
+    _setTitle('', '', titleEl, subEl, headerEl);
 
     content.innerHTML =
       '<div class="onboarding-welcome">' +
@@ -411,29 +417,27 @@
     }
   }
 
-  function _renderLanguage(content, actions, titleEl, subEl) {
-    _setTitle('onboarding.language.title', 'onboarding.language.subtitle', titleEl, subEl);
+  function _renderLanguage(content, actions, titleEl, subEl, headerEl) {
+    _setTitle('onboarding.language.title', 'onboarding.language.subtitle', titleEl, subEl, headerEl);
 
     var current = (_settings && _settings.language) || 'zh-CN';
 
     var itemsHtml = LANGUAGES.map(function (l) {
       var selected = l.value === current;
       return '' +
-        '<div class="folder-row ob-lang-row' + (selected ? ' ob-lang-row--selected' : '') + '" data-lang="' + l.value + '" style="cursor:pointer;' + (selected ? 'border-color:var(--md-primary);' : '') + '">' +
-          '<span class="folder-icon-badge ob-lang-flag' + (selected ? '" style="background:var(--md-primary-container);' : '') + '">' +
-            l.flag +
-          '</span>' +
-          '<div class="folder-info">' +
-            '<p class="folder-path">' + l.native + '</p>' +
-            '<div class="folder-meta">' +
-              '<span class="folder-chip">' + l.english + '</span>' +
-            '</div>' +
+        '<div class="settings-row ob-lang-row' + (selected ? ' selected' : '') + '"' +
+          ' data-lang="' + l.value + '" role="option" aria-selected="' + (selected ? 'true' : 'false') + '">' +
+          '<div class="settings-row-body">' +
+            '<p class="settings-row-label">' + l.native + '</p>' +
+            '<p class="settings-row-sub">' + l.english + '</p>' +
           '</div>' +
-          (selected ? '<span class="material-symbols-rounded" style="font-size:20px;color:var(--md-primary);flex-shrink:0;">check_circle</span>' : '') +
+          '<div class="settings-row-trailing">' +
+            (selected ? '<span class="material-symbols-rounded icon-filled ob-lang-check" aria-hidden="true">check_circle</span>' : '') +
+          '</div>' +
         '</div>';
     }).join('');
 
-    content.innerHTML = '<div class="folder-list">' + itemsHtml + '</div>';
+    content.innerHTML = '<div class="md-seglist" role="listbox">' + itemsHtml + '</div>';
 
     actions.innerHTML = _buildActions({ next: true });
     _wireActions();
@@ -444,19 +448,19 @@
         _save({ language: val }, function () {
           if (App.i18n) App.i18n.init(val);
         }).then(function () {
-          _renderStep();
+          _renderStep(false);
         });
       });
     });
   }
 
-  function _renderLibrary(content, actions, titleEl, subEl) {
-    _setTitle('onboarding.library.title', 'onboarding.library.subtitle', titleEl, subEl);
+  function _renderLibrary(content, actions, titleEl, subEl, headerEl) {
+    _setTitle('onboarding.library.title', 'onboarding.library.subtitle', titleEl, subEl, headerEl);
 
     content.innerHTML =
       '<div class="settings-group-header" data-i18n="onboarding.library.addLibrary">' + _t('onboarding.library.addLibrary') + '</div>' +
       '<div class="md-seglist">' +
-        '<div class="settings-row" id="ob-add-folder" style="cursor:pointer;">' +
+        '<div class="settings-row ob-action-row" id="ob-add-folder">' +
           '<span class="material-symbols-rounded settings-row-icon" aria-hidden="true">create_new_folder</span>' +
           '<div class="settings-row-body">' +
             '<p class="settings-row-label" data-i18n="onboarding.library.addLocal">' + _t('onboarding.library.addLocal') + '</p>' +
@@ -466,7 +470,7 @@
             '<span class="material-symbols-rounded" style="color:var(--md-on-surface-variant);">chevron_right</span>' +
           '</div>' +
         '</div>' +
-        '<div class="settings-row" id="ob-add-subsonic" style="cursor:pointer;">' +
+        '<div class="settings-row ob-action-row" id="ob-add-subsonic">' +
           '<span class="material-symbols-rounded settings-row-icon" aria-hidden="true">cloud</span>' +
           '<div class="settings-row-body">' +
             '<p class="settings-row-label" data-i18n="onboarding.library.addSubsonic">' + _t('onboarding.library.addSubsonic') + '</p>' +
@@ -580,8 +584,8 @@
     if (App.i18n && App.i18n.applyToDOM) App.i18n.applyToDOM(list);
   }
 
-  function _renderPersonalize(content, actions, titleEl, subEl) {
-    _setTitle('onboarding.personalize.title', 'onboarding.personalize.subtitle', titleEl, subEl);
+  function _renderPersonalize(content, actions, titleEl, subEl, headerEl) {
+    _setTitle('onboarding.personalize.title', 'onboarding.personalize.subtitle', titleEl, subEl, headerEl);
 
     var theme = (_settings && _settings.theme) || 'system';
     var scheme = (_settings && _settings.color_scheme) || 'tonal_spot';
@@ -696,8 +700,8 @@
     }
   }
 
-  function _renderAudio(content, actions, titleEl, subEl) {
-    _setTitle('onboarding.audio.title', 'onboarding.audio.subtitle', titleEl, subEl);
+  function _renderAudio(content, actions, titleEl, subEl, headerEl) {
+    _setTitle('onboarding.audio.title', 'onboarding.audio.subtitle', titleEl, subEl, headerEl);
 
     var toggles = [
       { bind: 'wasapi_exclusive',    key: 'settings.wasapiExclusive', apply: function (v) { _applyWasapiExclusive(v); } },
@@ -737,8 +741,8 @@
     App.utils.call('set_wasapi_exclusive', !!enabled).catch(function () {  });
   }
 
-  function _renderAutomation(content, actions, titleEl, subEl) {
-    _setTitle('onboarding.automation.title', 'onboarding.automation.subtitle', titleEl, subEl);
+  function _renderAutomation(content, actions, titleEl, subEl, headerEl) {
+    _setTitle('onboarding.automation.title', 'onboarding.automation.subtitle', titleEl, subEl, headerEl);
 
     var toggles = [
       { bind: 'shuffle',     key: 'settings.shuffle',     apply: function (v) { App.backend.set_shuffle(v); } },
@@ -774,11 +778,12 @@
     _bindToggleRows(content, toggles);
   }
 
-  function _renderStart(content, actions, titleEl, subEl) {
-    _setTitle('onboarding.start.title', 'onboarding.start.subtitle', titleEl, subEl);
+  function _renderStart(content, actions, titleEl, subEl, headerEl) {
+    _setTitle('onboarding.start.title', 'onboarding.start.subtitle', titleEl, subEl, headerEl);
 
     var lang = (_settings && _settings.language) || 'zh-CN';
-    var langLabel = (LANGUAGES.find(function (l) { return l.value === lang; }) || {}).label || lang;
+    var langObj = LANGUAGES.find(function (l) { return l.value === lang; });
+    var langLabel = langObj ? langObj.native : lang;
     var theme = (_settings && _settings.theme) || 'system';
     var scheme = (_settings && _settings.color_scheme) || 'tonal_spot';
     var spec = (_settings && _settings.color_spec) || '2021';
@@ -801,7 +806,7 @@
         '<span class="material-symbols-rounded settings-row-icon" aria-hidden="true">' + icon + '</span>' +
         _bodyHtml(labelKey) +
         '<div class="settings-row-trailing">' +
-          '<span class="settings-row-sub" style="font-weight:600;color:var(--md-on-surface);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + _esc(value) + '</span>' +
+          '<span class="settings-row-sub ob-summary-val">' + _esc(value) + '</span>' +
         '</div>' +
       '</div>';
   }

@@ -73,7 +73,7 @@
               '<p class="about-copyright"><span data-i18n="about.buildLabel">构建版本</span>: <span id="about-detail-build">…</span></p>' +
               '<p class="about-copyright">© 2026 Seirai Haraguchi, YUNOFACTORY. All rights reserved.</p>' +
               '<p class="about-copyright">"Carminium" is an Open-Source Software.</p>' +
-              '<p class="about-copyright">Made with ❤ by Seirai Haraguchi.</p>' +
+              '<p class="about-copyright">Made with ❤ by Seirai Haraguchi & AstrZero.</p>' +
               '<div class="about-links">' +
                 '<a class="btn-filled" href="' + GITHUB_REPO + '" target="_blank" rel="noopener noreferrer">' +
                   '<span data-i18n="about.githubRepo">GitHub 仓库</span>' +

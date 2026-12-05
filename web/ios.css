@@ -153,6 +153,7 @@ html[data-platform="ios"] .now-playing-pane .np-volume {
   }
   html[data-platform="ios"] .title-bar-logo,
   html[data-platform="ios"] .title-bar-title-wrap,
+  html[data-platform="ios"] .title-bar-busy,
   html[data-platform="ios"] .title-bar-center,
   html[data-platform="ios"] .title-bar-right {
     display: none !important;
@@ -305,14 +306,16 @@ html[data-platform="ios"] .now-playing-pane .np-volume {
   html[data-platform="ios"] .mini-player,
   html[data-platform="ios"] body:not(.player-collapsed) .mini-player {
     display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
     position: fixed !important;
     left: 10px;
     right: 10px;
     bottom: calc(var(--ios-bottom-nav-h) + 8px + var(--ios-safe-bottom)) !important;
     height: var(--ios-mini-h);
     /* Inner height = 60px - 2px border = 58px -> cover (48px): 5px; next btn (40px): 9px */
-    padding: 0 9px 0 5px;
-    gap: 10px;
+    padding: 0 9px 0 5px !important;
+    gap: 10px !important;
     z-index: 810;
     border: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -328,20 +331,42 @@ html[data-platform="ios"] .now-playing-pane .np-volume {
     display: none !important;
   }
 
+  html[data-platform="ios"] .mini-player-main {
+    display: contents !important;
+  }
+
+  html[data-platform="ios"] .mini-player-center {
+    flex: 0 0 auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    width: auto !important;
+    height: auto !important;
+    position: static !important;
+  }
+
+  html[data-platform="ios"] .mini-player-center .mini-lrc,
+  html[data-platform="ios"] .mini-player-right,
   html[data-platform="ios"] .mini-player-progress-inline,
   html[data-platform="ios"] #mini-btn-prev,
   html[data-platform="ios"] #mini-btn-expand {
     display: none !important;
   }
 
+  html[data-platform="ios"] .mini-player-center.has-lyric .mini-player-controls {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+
   html[data-platform="ios"] .mini-player-left {
     flex: 1 1 auto;
     min-width: 0;
+    gap: 10px;
   }
 
   html[data-platform="ios"] .mini-player-controls {
-    flex-shrink: 0;
+    flex: 0 0 auto !important;
     gap: 4px;
+    padding: 0 !important;
   }
 
   /* Disable desktop floating page-dock search bar & shadow completely on iPhone */
@@ -1288,6 +1313,41 @@ html[data-platform="ios"] .now-playing-pane .np-volume {
   html[data-platform="ios"] .mobile-am-cover-ghost .material-symbols-rounded {
     font-size: 42%;
     color: var(--md-primary);
+  }
+
+  /* 12. Yearly Report / Story & Artwork Viewer Mobile Safe-Area Polish */
+  html[data-platform="ios"] .yr-report-body {
+    padding: 0 var(--ios-page-px) 28px !important;
+  }
+  html[data-platform="ios"] body.yr-story-open .title-bar,
+  html[data-platform="ios"] body.yr-story-open .nav-drawer,
+  html[data-platform="ios"] body.yr-story-open .mini-player {
+    display: none !important;
+  }
+  html[data-platform="ios"] body.yr-story-open .content-pane {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+  html[data-platform="ios"] .yr-story {
+    padding-top: var(--ios-safe-top);
+    padding-bottom: var(--ios-safe-bottom);
+    box-sizing: border-box;
+  }
+  html[data-platform="ios"] .yr-story-close {
+    top: calc(12px + var(--ios-safe-top)) !important;
+    right: 14px !important;
+  }
+  html[data-platform="ios"] .artwork-viewer-layer {
+    padding: calc(16px + var(--ios-safe-top)) 16px calc(16px + var(--ios-safe-bottom)) !important;
+  }
+  html[data-platform="ios"] .artwork-viewer-stage,
+  html[data-platform="ios"] .artwork-viewer-img {
+    max-width: calc(100vw - 32px) !important;
+    max-height: calc(100dvh - 140px - var(--ios-safe-top) - var(--ios-safe-bottom)) !important;
+  }
+  html[data-platform="ios"] .artwork-viewer-close {
+    top: -12px !important;
+    right: -4px !important;
   }
 
   @media (prefers-reduced-motion: reduce) {

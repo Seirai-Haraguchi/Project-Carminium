@@ -24,6 +24,7 @@ const { app, BrowserWindow, nativeImage, shell, dialog, nativeTheme } = electron
 const path = require('path');
 const fs = require('fs');
 const { getInstance: getMemoryManager } = require('./memory_manager');
+const WindowMaterial = require('./window_material');
 
 app.commandLine.appendSwitch('enable-features',
   'HardwareMediaKeyHandling,MediaSessionService');
@@ -557,28 +558,39 @@ if (app && process.platform === 'win32') {
   let iconPathForLog = null;
   const appDataDir = process.env.APPDATA;
 
+  // 打包时就生成好的多尺寸 ICO（scripts/gen_app_icon.js，16~256 七档，亮/暗各一份）。
+  // 便携版的 execPath 落在 %TEMP% 里，AUMID 的 IconResource / IconUri 只能指向固定路径，
+  // 所以必须把它落到 userData 旁边。
+  // 🔴 别再「把原图 PNG 直接塞进 ICO」：1073×1073 的 PNG 配上 256×256 的头是非法结构，
+  //    资源管理器解不出来就回落成 Electron 默认图标。单张 256 也够用但小尺寸会糊。
+  const SHIPPED_ICO = path.join(__dirname, '..', 'build', 'app-icon.ico');
+  const SHIPPED_ICO_DARK = path.join(__dirname, '..', 'build', 'app-icon-dark.ico');
+
+  function _shippedIco(isDark) {
+    const p = isDark ? SHIPPED_ICO_DARK : SHIPPED_ICO;
+    return fs.existsSync(p) ? p : (fs.existsSync(SHIPPED_ICO) ? SHIPPED_ICO : null);
+  }
+
+  // 兜底：没有预生成 ICO 时，用 nativeImage 缩一张 256 的图，按规范打包成单条 PNG 条目的 ICO。
   function _generateIcoFromPngSync(pngPath, icoPath) {
-    const pngBuffer = fs.readFileSync(pngPath);
-    const w = pngBuffer.readUInt32BE(16);
-    const h = pngBuffer.readUInt32BE(20);
+    const img = nativeImage.createFromPath(pngPath);
+    if (img.isEmpty()) throw new Error('nativeImage 读不出 ' + pngPath);
+    const pngBuffer = img.resize({ width: 256, height: 256, quality: 'best' }).toPNG();
 
-    const icoHeader = Buffer.alloc(6);
-    icoHeader.writeUInt16LE(0, 0);
-    icoHeader.writeUInt16LE(1, 2);
-    icoHeader.writeUInt16LE(1, 4);
+    const icoBuffer = Buffer.alloc(22);
+    icoBuffer.writeUInt16LE(0, 0);              // reserved
+    icoBuffer.writeUInt16LE(1, 2);              // type = icon
+    icoBuffer.writeUInt16LE(1, 4);              // count
+    icoBuffer.writeUInt8(0, 6);                 // width 0 => 256
+    icoBuffer.writeUInt8(0, 7);                 // height 0 => 256
+    icoBuffer.writeUInt8(0, 8);                 // 调色板
+    icoBuffer.writeUInt8(0, 9);                 // reserved
+    icoBuffer.writeUInt16LE(1, 10);             // planes
+    icoBuffer.writeUInt16LE(32, 12);            // bit count
+    icoBuffer.writeUInt32LE(pngBuffer.length, 14);
+    icoBuffer.writeUInt32LE(22, 18);
 
-    const icoEntry = Buffer.alloc(16);
-    icoEntry.writeUInt8(w >= 256 ? 0 : w, 0);
-    icoEntry.writeUInt8(h >= 256 ? 0 : h, 1);
-    icoEntry.writeUInt8(0, 2);
-    icoEntry.writeUInt8(0, 3);
-    icoEntry.writeUInt16LE(1, 4);
-    icoEntry.writeUInt16LE(32, 6);
-    icoEntry.writeUInt32LE(pngBuffer.length, 8);
-    icoEntry.writeUInt32LE(22, 12);
-
-    const icoBuffer = Buffer.concat([icoHeader, icoEntry, pngBuffer]);
-    fs.writeFileSync(icoPath, icoBuffer);
+    fs.writeFileSync(icoPath, Buffer.concat([icoBuffer, pngBuffer]));
     return icoPath;
   }
 
@@ -594,7 +606,12 @@ if (app && process.platform === 'win32') {
       if (!fs.existsSync(stableDir)) {
         fs.mkdirSync(stableDir, { recursive: true });
       }
-      if (fs.existsSync(sourceIconPath)) {
+      // 每次启动都覆盖：机器上可能还留着旧版本生成的那个坏 ICO。
+      const shipped = _shippedIco(nativeTheme.shouldUseDarkColors);
+      if (shipped) {
+        fs.copyFileSync(shipped, stableIcoPath);
+        console.log('[main] Copied multi-size ICO:', shipped, '->', stableIcoPath);
+      } else if (fs.existsSync(sourceIconPath)) {
         try {
           _generateIcoFromPngSync(sourceIconPath, stableIcoPath);
           console.log('[main] Generated ICO file:', stableIcoPath);
@@ -616,13 +633,16 @@ if (app && process.platform === 'win32') {
 
   if (!iconUriValue) {
     const sourceIconPath = path.join(__dirname, '..', 'build', 'icon.png');
-    const fallbackIcoPath = path.join(__dirname, '..', 'build', 'app-icon.ico');
-    if (fs.existsSync(sourceIconPath)) {
+    const shipped = _shippedIco(nativeTheme.shouldUseDarkColors);
+    if (shipped) {
+      // 打包内的 asar 是只读的，这里只读不写。
+      iconUriValue = shipped;
+      iconPathForLog = shipped;
+    } else if (fs.existsSync(sourceIconPath)) {
       try {
-        _generateIcoFromPngSync(sourceIconPath, fallbackIcoPath);
-        iconUriValue = fallbackIcoPath;
-        iconPathForLog = fallbackIcoPath;
-        console.log('[main] Generated fallback ICO:', fallbackIcoPath);
+        _generateIcoFromPngSync(sourceIconPath, path.join(__dirname, '..', 'build', 'app-icon.ico'));
+        iconUriValue = path.join(__dirname, '..', 'build', 'app-icon.ico');
+        iconPathForLog = iconUriValue;
       } catch (icoErr) {
         iconUriValue = sourceIconPath;
         iconPathForLog = sourceIconPath;
@@ -723,6 +743,46 @@ if (app && process.platform === 'win32') {
     console.warn('[main] No icon path available — IconUri will not be set');
   }
 
+  // 🔴 抢注 AUMID 的残留快捷方式必须清掉：shell 解析「这坨进程是谁」时，拿的是
+  //    「同 AUMID 的快捷方式」的名字和图标。dev 跑一次会在开始菜单留下 Electron.lnk
+  //    （目标 node_modules\electron\dist\electron.exe、icon 为空），之后媒体控制卡、
+  //    任务栏、通知里全都显示成 Electron + 原子标 —— exe 自己的图标再对也没用。
+  function _purgeStaleAumidShortcuts(aumid, keepDisplayName) {
+    const roots = [
+      path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+      path.join(process.env.APPDATA || '', 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar'),
+    ];
+    const keep = (keepDisplayName + '.lnk').toLowerCase();
+    const removed = [];
+    const walk = (dir, depth) => {
+      if (depth < 0) return;
+      let entries = [];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) { walk(full, depth - 1); continue; }
+        if (!entry.name.toLowerCase().endsWith('.lnk')) continue;
+        if (entry.name.toLowerCase() === keep) continue;
+        let info = null;
+        try { info = shell.readShortcutLink(full); } catch { continue; }
+        if (!info || String(info.appUserModelId || '') !== aumid) continue;
+        try {
+          fs.unlinkSync(full);
+          removed.push(full);
+        } catch (e) {
+          console.warn('[main] Failed to remove stale shortcut:', full, e.message);
+        }
+      }
+    };
+    for (const root of roots) walk(root, 2);
+    return removed;
+  }
+
+  const staleShortcuts = _purgeStaleAumidShortcuts(AUMID, APP_DISPLAY_NAME);
+  if (staleShortcuts.length) {
+    console.log('[main] Removed stale AUMID shortcuts:', staleShortcuts.join(' | '));
+  }
+
   const startMenuShortcut = _ensureStartMenuShortcut(
     AUMID,
     APP_DISPLAY_NAME,
@@ -784,11 +844,17 @@ if (app && process.platform === 'win32') {
     const sourceIconPath = path.join(__dirname, '..', 'build', sourceName);
     try {
       if (!fs.existsSync(stableDir)) fs.mkdirSync(stableDir, { recursive: true });
-      if (!fs.existsSync(sourceIconPath)) {
-        console.warn('[main] Missing source icon for theme:', sourceIconPath);
-        return;
+      // 🔴 这里以前无条件用 PNG 现生成单张 256 的 ICO，会把启动时复制过来的多尺寸版本覆盖掉。
+      const shipped = _shippedIco(isDark);
+      if (shipped) {
+        fs.copyFileSync(shipped, stableIcoPath);
+      } else {
+        if (!fs.existsSync(sourceIconPath)) {
+          console.warn('[main] Missing source icon for theme:', sourceIconPath);
+          return;
+        }
+        _generateIcoFromPngSync(sourceIconPath, stableIcoPath);
       }
-      _generateIcoFromPngSync(sourceIconPath, stableIcoPath);
       const regKey = 'HKCU\\Software\\Classes\\AppUserModelId\\' + AUMID;
       _reg(['DELETE', regKey, '/v', 'IconUri', '/f']);
       _reg(['ADD', regKey, '/v', 'IconUri', '/t', 'REG_SZ', '/d', stableIcoPath, '/f']);
@@ -819,16 +885,16 @@ if (!gotTheLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    const win = _getMainWindow();
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-    }
+    // 托盘常驻时主窗可能只是被隐藏：这里统一走「唤起」而不是新建
+    showMainWindow();
   });
 }
 
 let mainWindow = null;
 let settings = null;
+// true 以后 close 不再被拦成「收进托盘」，shutdown 也只跑一次
+let _quitRequested = false;
+const _probeLogTray = process.env.CARMINIUM_TRAY_PROBE === '1';
 let library = null;
 let player = null;
 let coverServer = null;
@@ -837,6 +903,7 @@ let bridge = null;
 let smtc = null;
 let discordRpc = null;
 let thumbar = null;
+let trayController = null;
 let trackNotify = null;
 let taskbarLyrics = null;
 let wasapi = null;
@@ -847,13 +914,60 @@ function _getMainWindow() {
 }
 
 
+// 统一唤起入口：托盘单击/双击、菜单里的「显示主界面」、单实例二次启动、macOS dock 都走这里。
+// 窗口只是被隐藏（托盘常驻）时不能重建 —— 重建会丢掉渲染侧状态和播放界面。
+function showMainWindow(page) {
+  if (_shutdownDone) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    if (bridge) bridge.setMainWindow(mainWindow);
+    if (smtc) smtc.setMainWindow(mainWindow);
+    if (thumbar) thumbar.setWindow(mainWindow);
+    if (trackNotify) trackNotify.setWindow(mainWindow);
+    if (taskbarLyrics && taskbarLyrics.setMainWindow) taskbarLyrics.setMainWindow(mainWindow);
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
+  if (page && bridge) {
+    try { bridge._emit('tray_navigate', JSON.stringify({ page })); } catch {  }
+  }
+}
+
+function toggleMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    showMainWindow();
+    return;
+  }
+  if (mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()) {
+    mainWindow.hide();
+    return;
+  }
+  showMainWindow();
+}
+
+
 function _loadAppIcon(isDark) {
   const primary = isDark ? 'icon-dark.png' : 'icon.png';
   const fallback = isDark ? 'icon.png' : 'icon-dark.png';
   for (const name of [primary, fallback]) {
     const iconPath = path.join(__dirname, '..', 'build', name);
     try {
-      if (fs.existsSync(iconPath)) return nativeImage.createFromPath(iconPath);
+      if (fs.existsSync(iconPath)) {
+        const img = nativeImage.createFromPath(iconPath);
+        if (!img.isEmpty()) return img;
+      }
+    } catch {  }
+  }
+  // 最后兜到多尺寸 ICO：再往回退一步就是 Electron 默认图（任务栏上的原子标）。
+  for (const name of [isDark ? 'app-icon-dark.ico' : 'app-icon.ico', 'app-icon.ico']) {
+    try {
+      const icoPath = path.join(__dirname, '..', 'build', name);
+      if (fs.existsSync(icoPath)) {
+        const img = nativeImage.createFromPath(icoPath);
+        if (!img.isEmpty()) return img;
+      }
     } catch {  }
   }
   return null;
@@ -861,6 +975,12 @@ function _loadAppIcon(isDark) {
 
 function createMainWindow() {
   const appIcon = _loadAppIcon(nativeTheme.shouldUseDarkColors);
+
+  // 亚克力背景：材质 + 0 alpha 底色必须在创建时就给上，否则首帧会是一块不透明底，
+  // 之后运行期再切（set_window_acrylic）也只会看到「材质开了但透不出来」。
+  // 不支持的系统（非 Win11 22H2+）直接走原来的不透明窗口。
+  const acrylicOn = WindowMaterial.isSupported() &&
+    settings.get('acrylic_background', false) === true;
 
   mainWindow = new BrowserWindow({
     width: 1152,
@@ -872,6 +992,7 @@ function createMainWindow() {
     show: false,
     autoHideMenuBar: true,
     frame: false,
+    ...(acrylicOn ? { backgroundColor: '#00000000', backgroundMaterial: 'acrylic' } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -904,6 +1025,9 @@ function createMainWindow() {
 
   // 前台/后台只按变化通知一次：最小化会连着触发 blur + minimize，
   // 重复下发会让渲染侧多做一次状态对齐。
+  // 🔴 这里不再「后台即挂起」（以前会 suspendDecoders、渲染侧还会冻结更新）：
+  // 托盘常驻之后隐藏窗口是常态，一挂起进度/歌词/曲目信息就停在那一刻，
+  // 回到前台再对齐也容易漏项。现在只通知，渲染侧照常运行。
   let lastVisibility = 'foreground';
   function pushVisibility(state) {
     if (lastVisibility === state) return;
@@ -912,21 +1036,12 @@ function createMainWindow() {
     mainWindow.webContents.send('bridge:event', 'app:visibility', state);
   }
 
-  mainWindow.on('blur', () => {
-    if (wasapi && player && !player.isPlaying) wasapi.suspendDecoders();
-    pushVisibility('background');
-  });
-  mainWindow.on('focus', () => {
-    if (wasapi) wasapi.resumeDecoders();
-    pushVisibility('foreground');
-  });
+  mainWindow.on('blur', () => pushVisibility('background'));
+  mainWindow.on('focus', () => pushVisibility('foreground'));
 
   // 最小化/隐藏时窗口不一定失焦（被其他窗口盖住时也不失焦），
   // 这几条一起兜住，保证后台期间的状态变化能在回前台时被对齐。
-  mainWindow.on('minimize', () => {
-    if (wasapi && player && !player.isPlaying) wasapi.suspendDecoders();
-    pushVisibility('background');
-  });
+  mainWindow.on('minimize', () => pushVisibility('background'));
   mainWindow.on('restore', () => pushVisibility('foreground'));
   mainWindow.on('hide', () => pushVisibility('background'));
   mainWindow.on('show', () => pushVisibility('foreground'));
@@ -953,7 +1068,17 @@ function createMainWindow() {
     }
   });
 
+  mainWindow.on('close', (e) => {
+    if (_probeLogTray) console.log('[main] mainWindow close: quitRequested=', _quitRequested, 'trayEnabled=', !!(trayController && trayController.isEnabled()));
+    // 托盘常驻：关闭按钮＝收进托盘，播放继续。真正的退出只从托盘菜单/系统退出走。
+    if (_quitRequested) return;
+    if (!trayController || !trayController.isEnabled()) return;
+    e.preventDefault();
+    trayController.hideToTray(mainWindow);
+  });
+
   mainWindow.on('closed', () => {
+    if (_probeLogTray) console.log('[main] mainWindow closed → shutdown');
     mainWindow = null;
     if (bridge) bridge.close();
     // 任务栏歌词/小窗都是独立的 BrowserWindow，只要它们还活着
@@ -1089,6 +1214,36 @@ async function initializeApp() {
     if (trackNotify) trackNotify.setWindow(mainWindow);
     if (taskbarLyrics) taskbarLyrics.setMainWindow(mainWindow);
 
+    // 托盘常驻：窗口关闭后进程继续跑，播放不中断。
+    // 菜单自身是自绘的 M3E 面板（electron/tray.js + web/tray_menu.*）。
+    const { TrayController } = require('./tray');
+    trayController = new TrayController(player, settings, {
+      getWindow: () => mainWindow,
+      showMain: (page) => showMainWindow(page),
+      toggleMain: () => toggleMainWindow(),
+      quit: () => {
+        _quitRequested = true;
+        shutdown();
+        app.quit();
+      },
+      coverBase: () => (coverServer ? coverServer.baseUrl : ''),
+    });
+    trayController.setBridge(bridge);
+    trayController.start();
+
+    // 取色主题（跟随封面）由渲染进程推过来：托盘菜单要用同一套 --md-* 令牌
+    try {
+      const { ipcMain } = require('electron');
+      ipcMain.on('theme_palette', (_e, json) => {
+        if (!trayController) return;
+        let data = null;
+        try { data = JSON.parse(json); } catch { return; }
+        trayController.setPalette(data);
+      });
+    } catch (e) {
+      console.warn('[main] 主题调色板通道注册失败:', e.message);
+    }
+
     {
       const APP_TITLE = 'Project Carminium';
       let _titleTimer = null;
@@ -1169,6 +1324,10 @@ function shutdown() {
   try {
     if (taskbarLyrics) taskbarLyrics.dispose();
   } catch {  }
+  // 托盘先拆：它的菜单窗口和 player 事件都还挂着，晚拆会往已关闭的窗口推状态
+  try {
+    if (trayController) trayController.dispose();
+  } catch {  }
   try {
     if (thumbar) thumbar.dispose();
   } catch {  }
@@ -1221,23 +1380,20 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  if (_probeLogTray) console.log('[main] window-all-closed');
   shutdown();
   app.quit();
 });
 
 app.on('before-quit', () => {
+  if (_probeLogTray) console.log('[main] before-quit');
+  // 用户/系统要求退出：此后 close 不再被托盘拦截
+  _quitRequested = true;
   shutdown();
 });
 
 app.on('activate', () => {
-  if (_shutdownDone) return;
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createMainWindow();
-    if (bridge) bridge.setMainWindow(mainWindow);
-    if (smtc) smtc.setMainWindow(mainWindow);
-    if (thumbar) thumbar.setWindow(mainWindow);
-    if (trackNotify) trackNotify.setWindow(mainWindow);
-  }
+  showMainWindow();
 });
 
 app.on('web-contents-created', (_e, contents) => {

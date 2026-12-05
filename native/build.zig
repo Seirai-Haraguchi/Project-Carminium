@@ -14,6 +14,13 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    // 虚拟低音 DSP 单独成模块，单元测试与离线测量都能直接编译它，不必带音频设备。
+    const vbe_mod = b.createModule(.{
+        .root_source_file = b.path("vbe.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const lib = b.addLibrary(.{
         .name = "carminium_audio",
         .root_module = mod,
@@ -74,6 +81,27 @@ pub fn build(b: *std.Build) void {
     mod.addCMacro("MA_NO_DECODING", "");
 
     b.installArtifact(lib);
+
+    const test_step = b.step("test", "VBE DSP 单元测试（无需音频设备）");
+    const vbe_tests = b.addTest(.{ .root_module = vbe_mod });
+    test_step.dependOn(&b.addRunArtifact(vbe_tests).step);
+
+    const bench_step = b.step("vbe-bench", "离线渲染 VBE 指标（JSON 行）");
+    const bench_mod = b.createModule(.{
+        .root_source_file = b.path("tools/vbe_bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "vbe", .module = vbe_mod },
+        },
+    });
+    const bench_exe = b.addExecutable(.{
+        .name = "vbe_bench",
+        .root_module = bench_mod,
+    });
+    const install_bench = b.addInstallArtifact(bench_exe, .{});
+    bench_step.dependOn(&install_bench.step);
+    bench_step.dependOn(&b.addRunArtifact(bench_exe).step);
 
     const copy_step = b.step("copy", "ネイティブライブラリを electron/bin/{win32,linux,darwin}/ にコピー（プラットフォーム別サブディレクトリ）");
     const dest_subdir = if (is_windows) "win32" else if (is_linux) "linux" else if (is_macos) "darwin" else "other";

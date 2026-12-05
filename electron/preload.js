@@ -3,6 +3,32 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 
+// 慢 IPC 打点：invoke 是渲染侧唯一的主进程入口（App.backend 与直接调用都走它）。
+// 超过 400ms 还没返回就广播一次「忙」，返回/reject 后广播解除；迟滞与去重在 web/busy.js。
+// 文件选择对话框要等用户操作，不是程序忙，排除。
+const BUSY_IPC_MS = 400;
+const BUSY_IPC_IGNORE = new Set([
+  'open_folder_dialog', 'pick_cache_folder', 'pick_artist_image', 'pick_tag_editor_path',
+  'renderer_ready',
+]);
+
+function _busyIpc(method, on, pending) {
+  try {
+    window.dispatchEvent(new CustomEvent('app:busy-ipc', {
+      detail: { method: method, on: on, pending: !!pending },
+    }));
+  } catch { /* isolated world 事件不可达时静默降级 */ }
+}
+
+function _isPending(value) {
+  if (!value) return false;
+  if (typeof value === 'object') return !!value.pending;
+  if (typeof value === 'string') {
+    try { return !!JSON.parse(value).pending; } catch { return false; }
+  }
+  return false;
+}
+
 contextBridge.exposeInMainWorld('__electronAPI', {
   getPathForFile: (file) => {
     try {
@@ -12,7 +38,32 @@ contextBridge.exposeInMainWorld('__electronAPI', {
     }
   },
 
-  invoke: (method, ...args) => ipcRenderer.invoke(method, ...args),
+  invoke: (method, ...args) => {
+    const track = !BUSY_IPC_IGNORE.has(method);
+    let timer = 0;
+    if (track) {
+      timer = setTimeout(() => { timer = 0; _busyIpc(method, true); }, BUSY_IPC_MS);
+    }
+    const settle = (value) => {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      if (track) _busyIpc(method, false, _isPending(value));
+    };
+    let promise;
+    try {
+      promise = ipcRenderer.invoke(method, ...args);
+    } catch (e) {
+      settle();
+      throw e;
+    }
+    if (!promise || typeof promise.then !== 'function') { settle(); return promise; }
+    return promise.then(
+      (value) => { settle(value); return value; },
+      (error) => { settle(); throw error; }
+    );
+  },
+
+  // 取色主题回传：托盘弹出菜单要跟主界面用同一套 --md-* 令牌
+  sendThemePalette: (json) => ipcRenderer.send('theme_palette', json),
 
   onBridgeEvent: (callback) => {
     const handler = (_e, data) => callback(data.event, data.payload);

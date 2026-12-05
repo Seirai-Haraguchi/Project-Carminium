@@ -238,6 +238,28 @@
   // 2021 沿用原先的 HSL 近似实现以保持既有观感；2025 走 HCT 精确实现
   // （web/color/color_spec.js），两者可随时切换。
   utils.applyDynamicTheme = function(rgb, scheme, spec) {
+    _applyThemeVars(rgb, scheme, spec);
+    // 托盘菜单是独立窗口，拿不到这里的 <html> 内联变量：每次重算都把结果推给主进程
+    utils.pushThemePalette(rgb);
+  };
+
+  // 把当前内联的 --md-* 令牌打包发给主进程（托盘弹出菜单用）
+  utils.pushThemePalette = function(rgb) {
+    try {
+      var ea = window.__electronAPI;
+      if (!ea || !ea.sendThemePalette) return;
+      var root = document.documentElement;
+      var vars = {};
+      for (var i = 0; i < root.style.length; i++) {
+        var name = root.style[i];
+        if (name.indexOf('--md-') !== 0) continue;
+        vars[name] = root.style.getPropertyValue(name).trim();
+      }
+      ea.sendThemePalette(JSON.stringify({ vars: vars, rgb: rgb || null }));
+    } catch (e) {  }
+  };
+
+  function _applyThemeVars(rgb, scheme, spec) {
     var root = document.documentElement;
     if (!rgb) {
       var props = [

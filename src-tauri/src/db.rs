@@ -1729,6 +1729,370 @@ impl LibraryDb {
         }))
     }
 
+    pub fn ensure_recap_playlist(
+        &self,
+        name: &str,
+        track_ids: &[String],
+    ) -> rusqlite::Result<Option<Value>> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+
+        let existing: Option<(i64, String, f64, f64)> = {
+            let conn = self.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT id, name, created_at, updated_at FROM playlists \
+                 WHERE name = ?1 AND COALESCE(source, 'local') = 'local' \
+                 ORDER BY id LIMIT 1",
+                params![trimmed],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?
+        };
+
+        let (playlist_id, created, created_at) = if let Some((id, _n, c_at, _u_at)) = existing {
+            (id, false, c_at)
+        } else {
+            let p = self.create_playlist(trimmed)?;
+            (
+                p["id"].as_i64().unwrap_or(0),
+                true,
+                p["created_at"].as_f64().unwrap_or_else(now_secs),
+            )
+        };
+
+        let added = self.add_tracks_to_playlist(playlist_id, track_ids)?;
+        let (track_count, updated_at): (i64, f64) = {
+            let conn = self.conn.lock().unwrap();
+            let cnt: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1",
+                    params![playlist_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let u_at: f64 = conn
+                .query_row(
+                    "SELECT updated_at FROM playlists WHERE id = ?1",
+                    params![playlist_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or_else(|_| now_secs());
+            (cnt, u_at)
+        };
+
+        Ok(Some(json!({
+            "id": playlist_id,
+            "name": trimmed,
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "track_count": track_count,
+            "created": created,
+            "added": added,
+        })))
+    }
+
+    pub fn get_yearly_report(&self, year: i32) -> rusqlite::Result<Value> {
+        let conn = self.conn.lock().unwrap();
+        let start_str = format!("{:04}-01-01 00:00:00", year);
+        let end_str = format!("{:04}-01-01 00:00:00", year + 1);
+        let start_ts: f64 = conn
+            .query_row(
+                "SELECT CAST(strftime('%s', ?1, 'utc') AS REAL)",
+                params![start_str],
+                |r| r.get(0),
+            )
+            .unwrap_or(0.0);
+        let end_ts: f64 = conn
+            .query_row(
+                "SELECT CAST(strftime('%s', ?1, 'utc') AS REAL)",
+                params![end_str],
+                |r| r.get(0),
+            )
+            .unwrap_or(0.0);
+
+        let total_plays: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM play_history h WHERE h.played_at >= ?1 AND h.played_at < ?2",
+                params![start_ts, end_ts],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+
+        let (unique_tracks, total_duration_ms, unique_artists, unique_albums, unique_genres): (
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+        ) = conn
+            .query_row(
+                "SELECT COUNT(DISTINCT h.track_id), \
+                        COALESCE(SUM(t.duration_ms), 0), \
+                        COUNT(DISTINCT CASE WHEN t.artist IS NOT NULL AND t.artist != '' THEN t.artist END), \
+                        COUNT(DISTINCT CASE WHEN t.album IS NOT NULL AND t.album != '' \
+                                            THEN t.album || char(0) || COALESCE(t.album_artist, t.artist, '') END), \
+                        COUNT(DISTINCT CASE WHEN t.genre IS NOT NULL AND t.genre != '' THEN t.genre END) \
+                 FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                 WHERE h.played_at >= ?1 AND h.played_at < ?2",
+                params![start_ts, end_ts],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap_or((0, 0, 0, 0, 0));
+
+        let top_artists: Vec<Value> = {
+            let mut stmt = conn.prepare(
+                "SELECT t.artist AS name, \
+                        COUNT(*) AS play_count, \
+                        COUNT(DISTINCT t.id) AS track_count, \
+                        COALESCE(SUM(t.duration_ms), 0) AS duration_ms, \
+                        MAX(CASE WHEN t.has_cover = 1 THEN t.id END) AS cover_track_id \
+                 FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                 WHERE h.played_at >= ?1 AND h.played_at < ?2 AND t.artist IS NOT NULL AND t.artist != '' \
+                 GROUP BY t.artist ORDER BY play_count DESC LIMIT 5",
+            )?;
+            let rows = stmt.query_map(params![start_ts, end_ts], |r| {
+                Ok(json!({
+                    "name": r.get::<_, String>(0)?,
+                    "play_count": r.get::<_, i64>(1)?,
+                    "track_count": r.get::<_, i64>(2)?,
+                    "duration_ms": r.get::<_, i64>(3)?,
+                    "cover_track_id": r.get::<_, Option<String>>(4)?,
+                }))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let top_albums: Vec<Value> = {
+            let mut stmt = conn.prepare(
+                "SELECT t.album AS name, \
+                        COALESCE(NULLIF(t.album_artist, ''), t.artist, '') AS artist, \
+                        COUNT(*) AS play_count, \
+                        COUNT(DISTINCT t.id) AS track_count, \
+                        COALESCE(SUM(t.duration_ms), 0) AS duration_ms, \
+                        MAX(CASE WHEN t.has_cover = 1 THEN t.id END) AS cover_track_id \
+                 FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                 WHERE h.played_at >= ?1 AND h.played_at < ?2 AND t.album IS NOT NULL AND t.album != '' \
+                 GROUP BY t.album, COALESCE(NULLIF(t.album_artist, ''), t.artist, '') \
+                 ORDER BY play_count DESC LIMIT 5",
+            )?;
+            let rows = stmt.query_map(params![start_ts, end_ts], |r| {
+                Ok(json!({
+                    "name": r.get::<_, String>(0)?,
+                    "artist": r.get::<_, String>(1)?,
+                    "play_count": r.get::<_, i64>(2)?,
+                    "track_count": r.get::<_, i64>(3)?,
+                    "duration_ms": r.get::<_, i64>(4)?,
+                    "cover_track_id": r.get::<_, Option<String>>(5)?,
+                }))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let track_rows: Vec<(Track, i64)> = {
+            let mut stmt = conn.prepare(
+                "SELECT t.id, t.path, t.folder_id, t.title, t.artist, t.album, t.album_artist, \
+                        t.track_number, t.disc_number, t.year, t.duration_ms, t.file_size, t.has_cover, \
+                        t.lyrics, t.alias_title, t.added_at, t.source, t.server_id, t.subsonic_id, \
+                        t.cover_id, t.suffix, t.genre, COUNT(*) AS play_count \
+                 FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                 WHERE h.played_at >= ?1 AND h.played_at < ?2 \
+                 GROUP BY t.id \
+                 ORDER BY play_count DESC, MAX(h.played_at) DESC",
+            )?;
+            let rows = stmt.query_map(params![start_ts, end_ts], |r| {
+                Ok((row_to_track(r)?, r.get::<_, i64>(22)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let recap_track_ids: Vec<String> = track_rows.iter().map(|(t, _)| t.id.clone()).collect();
+        let top_tracks: Vec<Value> = track_rows
+            .iter()
+            .take(10)
+            .map(|(t, cnt)| {
+                let mut v = serde_json::to_value(t).unwrap_or_else(|_| json!({}));
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("play_count".to_string(), json!(cnt));
+                }
+                v
+            })
+            .collect();
+
+        let top_genres: Vec<Value> = {
+            let mut stmt = conn.prepare(
+                "SELECT t.genre AS name, COUNT(*) AS play_count \
+                 FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                 WHERE h.played_at >= ?1 AND h.played_at < ?2 AND t.genre IS NOT NULL AND t.genre != '' \
+                 GROUP BY t.genre ORDER BY play_count DESC LIMIT 5",
+            )?;
+            let rows = stmt.query_map(params![start_ts, end_ts], |r| {
+                Ok(json!({
+                    "name": r.get::<_, String>(0)?,
+                    "play_count": r.get::<_, i64>(1)?,
+                }))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let recap_artists: Vec<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT t.artist AS name \
+                 FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                 WHERE h.played_at >= ?1 AND h.played_at < ?2 AND t.artist IS NOT NULL AND t.artist != '' \
+                 GROUP BY t.artist ORDER BY COUNT(*) DESC LIMIT 8",
+            )?;
+            let rows = stmt.query_map(params![start_ts, end_ts], |r| r.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let monthly_artists: Vec<Value> = {
+            let mut stmt = conn.prepare(
+                "SELECT month, name, cover_track_id FROM ( \
+                   SELECT CAST(strftime('%m', h.played_at, 'unixepoch', 'localtime') AS INTEGER) AS month, \
+                          t.artist AS name, \
+                          MAX(CASE WHEN t.has_cover = 1 THEN t.id END) AS cover_track_id, \
+                          ROW_NUMBER() OVER ( \
+                            PARTITION BY CAST(strftime('%m', h.played_at, 'unixepoch', 'localtime') AS INTEGER) \
+                            ORDER BY COUNT(*) DESC, MAX(h.played_at) DESC \
+                          ) AS rn \
+                   FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                   WHERE h.played_at >= ?1 AND h.played_at < ?2 AND t.artist IS NOT NULL AND t.artist != '' \
+                   GROUP BY month, t.artist \
+                 ) WHERE rn = 1 ORDER BY month",
+            )?;
+            let rows = stmt.query_map(params![start_ts, end_ts], |r| {
+                Ok(json!({
+                    "month": r.get::<_, i64>(0)?,
+                    "name": r.get::<_, String>(1)?,
+                    "cover_track_id": r.get::<_, Option<String>>(2)?,
+                }))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let top_artist_names: HashSet<String> = top_artists
+            .iter()
+            .filter_map(|a| a["name"].as_str().map(|s| s.to_string()))
+            .collect();
+        let top_album_keys: HashSet<String> = top_albums
+            .iter()
+            .filter_map(|a| {
+                Some(format!(
+                    "{}\0{}",
+                    a["name"].as_str()?,
+                    a["artist"].as_str().unwrap_or("")
+                ))
+            })
+            .collect();
+
+        let bgm_artists: Vec<Value> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, path, folder_id, title, artist, album, album_artist, \
+                        track_number, disc_number, year, duration_ms, file_size, has_cover, \
+                        lyrics, alias_title, added_at, source, server_id, subsonic_id, \
+                        cover_id, suffix, genre FROM ( \
+                   SELECT t.*, ROW_NUMBER() OVER ( \
+                     PARTITION BY t.artist ORDER BY COUNT(*) DESC, MAX(h.played_at) DESC \
+                   ) AS rn \
+                   FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                   WHERE h.played_at >= ?1 AND h.played_at < ?2 AND t.artist IS NOT NULL AND t.artist != '' \
+                   GROUP BY t.artist, t.id \
+                 ) WHERE rn = 1",
+            )?;
+            let rows = stmt.query_map(params![start_ts, end_ts], row_to_track)?;
+            rows.filter_map(|r| r.ok())
+                .filter(|t| top_artist_names.contains(&t.artist))
+                .map(|t| json!({ "name": t.artist.clone(), "track": t }))
+                .collect()
+        };
+
+        let bgm_albums: Vec<Value> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, path, folder_id, title, artist, album, album_artist, \
+                        track_number, disc_number, year, duration_ms, file_size, has_cover, \
+                        lyrics, alias_title, added_at, source, server_id, subsonic_id, \
+                        cover_id, suffix, genre FROM ( \
+                   SELECT t.*, ROW_NUMBER() OVER ( \
+                     PARTITION BY t.album, COALESCE(NULLIF(t.album_artist, ''), t.artist, '') \
+                     ORDER BY COUNT(*) DESC, MAX(h.played_at) DESC \
+                   ) AS rn \
+                   FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                   WHERE h.played_at >= ?1 AND h.played_at < ?2 AND t.album IS NOT NULL AND t.album != '' \
+                   GROUP BY t.album, COALESCE(NULLIF(t.album_artist, ''), t.artist, ''), t.id \
+                 ) WHERE rn = 1",
+            )?;
+            let rows = stmt.query_map(params![start_ts, end_ts], row_to_track)?;
+            rows.filter_map(|r| r.ok())
+                .filter(|t| {
+                    let eff_artist = if t.album_artist.is_empty() {
+                        &t.artist
+                    } else {
+                        &t.album_artist
+                    };
+                    top_album_keys.contains(&format!("{}\0{}", t.album, eff_artist))
+                })
+                .map(|t| {
+                    let eff_artist = if t.album_artist.is_empty() {
+                        t.artist.clone()
+                    } else {
+                        t.album_artist.clone()
+                    };
+                    json!({ "name": t.album.clone(), "artist": eff_artist, "track": t })
+                })
+                .collect()
+        };
+
+        let bgm_months: Vec<Value> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, path, folder_id, title, artist, album, album_artist, \
+                        track_number, disc_number, year, duration_ms, file_size, has_cover, \
+                        lyrics, alias_title, added_at, source, server_id, subsonic_id, \
+                        cover_id, suffix, genre, month FROM ( \
+                   SELECT x.*, ROW_NUMBER() OVER ( \
+                     PARTITION BY x.month ORDER BY x.play_count DESC, x.last_played DESC \
+                   ) AS rn FROM ( \
+                     SELECT t.*, \
+                            CAST(strftime('%m', h.played_at, 'unixepoch', 'localtime') AS INTEGER) AS month, \
+                            COUNT(*) AS play_count, MAX(h.played_at) AS last_played \
+                     FROM play_history h JOIN tracks t ON t.id = h.track_id \
+                     WHERE h.played_at >= ?1 AND h.played_at < ?2 \
+                     GROUP BY month, t.id \
+                   ) x \
+                 ) WHERE rn = 1 ORDER BY month",
+            )?;
+            let rows = stmt.query_map(params![start_ts, end_ts], |r| {
+                Ok((row_to_track(r)?, r.get::<_, i64>(22)?))
+            })?;
+            rows.filter_map(|r| r.ok())
+                .map(|(t, month)| json!({ "month": month, "track": t }))
+                .collect()
+        };
+
+        Ok(json!({
+            "year": year,
+            "totalPlays": total_plays,
+            "totalDurationMs": total_duration_ms,
+            "uniqueTracks": unique_tracks,
+            "uniqueArtists": unique_artists,
+            "uniqueAlbums": unique_albums,
+            "uniqueGenres": unique_genres,
+            "topArtists": top_artists,
+            "topAlbums": top_albums,
+            "topTracks": top_tracks,
+            "topGenres": top_genres,
+            "recapTrackIds": recap_track_ids,
+            "recapArtists": recap_artists,
+            "monthlyArtists": monthly_artists,
+            "bgmTracks": {
+                "artists": bgm_artists,
+                "albums": bgm_albums,
+                "months": bgm_months,
+            },
+        }))
+    }
+
     pub fn save_artist_override(
         &self,
         name: &str,

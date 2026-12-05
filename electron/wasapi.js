@@ -87,6 +87,11 @@ function _loadDll() {
     ['ca_close',                     'void   ca_close()'],
     ['ca_enumerate_devices',         'char * ca_enumerate_devices()'],
     ['ca_free_string',               'void   ca_free_string(void *str)'],
+    ['ca_vbe_set_enabled',           'void   ca_vbe_set_enabled(int32 on)'],
+    ['ca_vbe_set_param',             'void   ca_vbe_set_param(int32 id, float value)'],
+    ['ca_vbe_reset',                 'void   ca_vbe_reset()'],
+    ['ca_vbe_is_enabled',            'int32  ca_vbe_is_enabled()'],
+    ['ca_vbe_latency_samples',       'float  ca_vbe_latency_samples()'],
   ];
 
   try {
@@ -273,6 +278,9 @@ class NativeRenderer extends EventEmitter {
     this._prerollTimer = null;
 
     this._dummyMode = false;
+
+    this._vbeEnabled = false;
+    this._vbeParams = {};
   }
 
   static enumerateDevices() {
@@ -362,6 +370,7 @@ class NativeRenderer extends EventEmitter {
     this._seekOffsetMs   = 0;
 
     _f.ca_set_volume(1.0);
+    this._applyVbe();
 
     const modeStr = this._shareMode === SHARE_EXCLUSIVE ? 'exclusive' : 'shared';
     console.log(`[wasapi] Initialized ${modeStr} mode: ` +
@@ -427,6 +436,7 @@ class NativeRenderer extends EventEmitter {
 
     const _this = this;
     this._ffmpegDataStarted = false;
+    if (this.sendFfmpegState) this.sendFfmpegState('main', false);
     this._decoder.start('main', filePath, 0,
        (fa) => {
         if (!_this._ffmpegDataStarted) _this._ffmpegDataStarted = true;
@@ -586,6 +596,7 @@ class NativeRenderer extends EventEmitter {
     const seekSec = Math.max(0, (positionMs || 0) / 1000);
     this._seekOffsetMs = Math.round(seekSec * 1000);
     this._ffmpegDataStarted = false;
+    if (this.sendFfmpegState) this.sendFfmpegState('main', false);
     const _this = this;
     this._decoder.start('main', this._currentFilePath, seekSec,
       (fa) => {
@@ -669,6 +680,7 @@ class NativeRenderer extends EventEmitter {
     if (this._currentFilePath && !this._webAudioBrowserDecode && this._decoder) {
       const _this = this;
       this._ffmpegDataStarted = false;
+      if (this.sendFfmpegState) this.sendFfmpegState('main', false);
       this._decoder.start('main', this._currentFilePath, seekSec,
         (fa) => {
           if (!_this._ffmpegDataStarted) _this._ffmpegDataStarted = true;
@@ -699,6 +711,47 @@ class NativeRenderer extends EventEmitter {
 
   setSpatialEnabled(enabled) {
     this._spatialEnabled = !!enabled;
+  }
+
+  // ── 虚拟低音：参数在原生库侧生效，这里只做转发与重放 ──────────────
+  setVbeEnabled(on) {
+    this._vbeEnabled = !!on;
+    if (this._initialized && !this._dummyMode && _f.ca_vbe_set_enabled) {
+      _f.ca_vbe_set_enabled(this._vbeEnabled ? 1 : 0);
+    }
+  }
+
+  setVbeParams(params) {
+    if (!params || typeof params !== 'object') return;
+    this._vbeParams = Object.assign(this._vbeParams || {}, params);
+    if (this._initialized && !this._dummyMode) this._applyVbe();
+  }
+
+  resetVbe() {
+    if (this._initialized && !this._dummyMode && _f.ca_vbe_reset) _f.ca_vbe_reset();
+  }
+
+  _applyVbe() {
+    if (!_f.ca_vbe_set_param || !_f.ca_vbe_set_enabled) return;
+    const ids = {
+      amount: 1,
+      cutoff_hz: 2,
+      harm_low_hz: 3,
+      harm_high_hz: 4,
+      attack_ms: 5,
+      release_ms: 6,
+      min_gain: 7,
+      oversample: 8,
+      adaptive: 9,
+      drive: 10,
+    };
+    const p = this._vbeParams || {};
+    for (const key in ids) {
+      if (p[key] === undefined) continue;
+      const num = key === 'adaptive' ? (p[key] ? 1 : 0) : Number(p[key]);
+      if (Number.isFinite(num)) _f.ca_vbe_set_param(ids[key], num);
+    }
+    _f.ca_vbe_set_enabled(this._vbeEnabled ? 1 : 0);
   }
 
   async probeAudio(filePath) {
@@ -811,6 +864,7 @@ class NativeRenderer extends EventEmitter {
     this._nextFormat = fmt;
 
     const _this = this;
+    if (this.sendFfmpegState) this.sendFfmpegState('next', false);
     this._decoder.start('next', filePath, seekMs / 1000,
        (fa) => {
          if (_this.sendPcmToRenderer) _this.sendPcmToRenderer('next', fa);

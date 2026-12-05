@@ -1,5 +1,6 @@
 
 const std = @import("std");
+const vbe = @import("vbe.zig");
 
 const c = @cImport({
     @cDefine("MA_NO_ENCODING", "");
@@ -36,6 +37,9 @@ var g_ring_r: std.atomic.Value(u64) = std.atomic.Value(u64).init(0);
 var g_frames_consumed: std.atomic.Value(u64) = std.atomic.Value(u64).init(0);
 
 var g_linux_fallback_tried: bool = false;
+
+// 虚拟低音在设备回调里就地处理：没有额外线程、没有分配、没有锁。
+var g_vbe: vbe.Vbe = .{};
 
 fn initContext(context: *c.ma_context) c.ma_result {
     if (@import("builtin").os.tag == .linux) {
@@ -79,6 +83,11 @@ fn dataCallback(
         while (i < end_sample) : (i += 1) {
             out[i] = 0.0;
         }
+    }
+
+    if (frames_written > 0) {
+        const n = @as(usize, frames_written) * @as(usize, g_channels);
+        g_vbe.processInterleaved(out[0..n], @as(usize, g_channels), @as(usize, frames_written));
     }
 
     if (g_volume < 1.0) {
@@ -193,6 +202,8 @@ export fn ca_init(
     g_ring_r.store(0, .monotonic);
     g_frames_consumed.store(0, .monotonic);
 
+    g_vbe.configure(@floatFromInt(g_sample_rate));
+
     g_initialized = true;
     return 0;
 }
@@ -263,6 +274,27 @@ export fn ca_clear_buffer() void {
     g_frames_consumed.store(0, .monotonic);
 }
 
+// ── 虚拟低音参数（线程安全：主线程写，音频回调读） ──────────────────
+export fn ca_vbe_set_enabled(on: i32) void {
+    g_vbe.setEnabled(on != 0);
+}
+
+export fn ca_vbe_set_param(id: i32, value: f32) void {
+    g_vbe.setParam(id, value);
+}
+
+export fn ca_vbe_reset() void {
+    g_vbe.reset();
+}
+
+export fn ca_vbe_is_enabled() i32 {
+    return if (g_vbe.isEnabled()) 1 else 0;
+}
+
+export fn ca_vbe_latency_samples() f32 {
+    return g_vbe.latencySamples();
+}
+
 export fn ca_get_sample_rate() u32 {
     return g_sample_rate;
 }
@@ -293,6 +325,7 @@ export fn ca_close() void {
     }
     g_initialized = false;
     g_playing = false;
+    g_vbe.reset();
     if (g_ring) |ring| {
         std.heap.c_allocator.free(ring);
         g_ring = null;

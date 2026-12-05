@@ -10,6 +10,25 @@
 
   function _t(key) { return window.App && App.i18n ? App.i18n.t(key) : key; }
 
+  // 正在播放布局选项的抽象缩略图：方块代表专辑图，横线代表歌曲信息
+  function _npLayoutThumbHtml(value) {
+    var cover = '<rect class="settings-np-layout-thumb-cover" x="3" y="2" width="12" height="9.5" rx="2"/>';
+    var lines = '<rect class="settings-np-layout-thumb-line" x="3" y="13.4" width="12" height="1.6" rx="0.8"/>' +
+      '<rect class="settings-np-layout-thumb-line" x="3" y="16" width="7.5" height="1.4" rx="0.7"/>';
+    var body = value === 'above_cover'
+      ? '<rect class="settings-np-layout-thumb-line" x="3" y="1.6" width="12" height="1.6" rx="0.8"/>' +
+        '<rect class="settings-np-layout-thumb-line" x="3" y="4.2" width="7.5" height="1.4" rx="0.7"/>' +
+        '<rect class="settings-np-layout-thumb-cover" x="3" y="7" width="12" height="9.5" rx="2"/>'
+      : cover + lines;
+    return '<svg class="settings-np-layout-thumb" viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">' +
+      body + '</svg>';
+  }
+
+  function _npLayoutOptionHtml(value, label) {
+    return '<span class="settings-np-layout-option">' + _npLayoutThumbHtml(value) +
+      '<span>' + label + '</span></span>';
+  }
+
   function _buildSections() {
     var sections = [
     {
@@ -126,6 +145,16 @@
               ],
               onApply: function (val) { _applyMonetSource(val); },
             },
+            {
+              // 仅 Win11 22H2+ 出现：主进程 window_acrylic_support 的结果在启动时缓存到
+              // App.state.acrylicSupported，这里只读它，不再发 IPC。
+              type: 'toggle',
+              bind: 'acrylic_background',
+              label: _t('settings.acrylic.label'),
+              sub: _t('settings.acrylic.sub'),
+              visible: function () { return !!App.state.acrylicSupported; },
+              onChange: function (checked) { App.applyAcrylicBackground(checked); },
+            },
           ],
         },
         {
@@ -137,6 +166,29 @@
               label: _t('settings.circularCover.label'),
               sub: _t('settings.circularCover.sub'),
               onChange: function (checked) { _applyCircularCover(checked); },
+            },
+            {
+              type: 'select',
+              bind: 'np_info_position',
+              label: _t('settings.npInfoPosition.label'),
+              sub: _t('settings.npInfoPosition.sub'),
+              options: [
+                {
+                  value: 'below_cover',
+                  label: _t('settings.npInfoPosition.below'),
+                  html: _npLayoutOptionHtml('below_cover', _t('settings.npInfoPosition.below')),
+                },
+                {
+                  value: 'above_cover',
+                  label: _t('settings.npInfoPosition.above'),
+                  html: _npLayoutOptionHtml('above_cover', _t('settings.npInfoPosition.above')),
+                },
+              ],
+              onApply: function (val) {
+                if (App.nowPlaying && App.nowPlaying.refreshInfoPosition) {
+                  App.nowPlaying.refreshInfoPosition(val);
+                }
+              },
             },
             {
               type: 'toggle',
@@ -252,6 +304,7 @@
               sub: _t('settings.automix.sub'),
               onChange: function (checked) {
                 App.utils.call('set_automix', checked);
+                _applyAutomixDependents(checked);
               },
             },
             {
@@ -265,8 +318,32 @@
                   App.utils.call('set_automix', true);
                   var automixEl = document.querySelector('input[type="checkbox"][data-bind="automix"]');
                   if (automixEl) automixEl.checked = true;
+                  _applyAutomixDependents(true);
                 }
               },
+            },
+          ],
+        },
+        {
+          titleKey: 'settings.group.automixBehavior',
+          rows: [
+            {
+              type: 'toggle',
+              bind: 'automix_album_gapless',
+              label: _t('settings.automixGapless.label'),
+              sub: _t('settings.automixGapless.sub'),
+            },
+            {
+              type: 'toggle',
+              bind: 'automix_tempo_match',
+              label: _t('settings.automixTempoMatch.label'),
+              sub: _t('settings.automixTempoMatch.sub'),
+            },
+            {
+              type: 'toggle',
+              bind: 'automix_auto_transition',
+              label: _t('settings.automixAutoTransition.label'),
+              sub: _t('settings.automixAutoTransition.sub'),
             },
           ],
         },
@@ -407,6 +484,17 @@
               onChange: function (checked) {
                 var ae = window.__audioEngine;
                 if (ae) ae.setVirtualBass(checked);
+              },
+            },
+            {
+              type: 'slider',
+              bind: 'vbe_amount',
+              label: _t('settings.vbeAmount.label'),
+              sub: _t('settings.vbeAmount.sub'),
+              min: 0, max: 100, step: 5, unit: '%',
+              onChange: function (v) {
+                var ae = window.__audioEngine;
+                if (ae && ae.setVbeParam) ae.setVbeParam('amount', v / 100);
               },
             },
           ],
@@ -627,6 +715,12 @@
         {
           titleKey: 'settings.group.systemIntegration',
           rows: [
+            {
+              type: 'toggle',
+              bind: 'background_tray',
+              label: _t('settings.backgroundTray.label'),
+              sub: _t('settings.backgroundTray.sub'),
+            },
             {
               type: 'toggle',
               bind: 'smtc_lyrics',
@@ -1381,6 +1475,7 @@
     }
 
     rows.forEach(function (row) {
+      if (row.visible && !row.visible()) return;
       if (STANDALONE_ROW_TYPES[row.type]) {
         flush();
         html += _renderRow(row);
@@ -1406,6 +1501,7 @@
     color_scheme: 'palette',
     color_spec: 'science',
     monet_source: 'wallpaper',
+    acrylic_background: 'blur_on',
     ui_font: 'text_fields',
     ui_jp_font: 'translate',
     circular_cover: 'album',
@@ -1433,6 +1529,9 @@
     resume_playback: 'play_circle',
     automix: 'auto_awesome',
     radical_transitions: 'bolt',
+    automix_album_gapless: 'album',
+    automix_tempo_match: 'speed',
+    automix_auto_transition: 'swipe_left',
 
     lyrics_font: 'lyrics',
     lyrics_jp_font: 'translate',
@@ -1443,6 +1542,7 @@
     lyrics_credit_filters: 'filter_alt',
 
     smtc_lyrics: 'subtitles',
+    background_tray: 'dock_to_bottom',
     taskbar_lyrics: 'subtitles',
     taskbar_lyrics_position: 'swap_horiz',
     taskbar_lyrics_auto_max_width: 'width',
@@ -1537,7 +1637,7 @@
     }
     if (row.type === 'select') {
       var optsHtml = row.options.map(function (o) {
-        return '<div class="md-dropdown-item" data-value="' + o.value + '" role="menuitem">' + o.label + '</div>';
+        return '<div class="md-dropdown-item" data-value="' + o.value + '" role="menuitem">' + (o.html || o.label) + '</div>';
       }).join('');
       return `
         <div class="settings-row" data-bind="${row.bind}">
@@ -1839,6 +1939,10 @@
 
     if (typeof settings.spatial_audio !== 'undefined') {
       _applySpatialDependents(!!settings.spatial_audio);
+    }
+
+    if (typeof settings.automix !== 'undefined') {
+      _applyAutomixDependents(!!settings.automix);
     }
 
     if (typeof settings.taskbar_lyrics !== 'undefined') {
@@ -2163,6 +2267,19 @@
         rows[i].setAttribute('aria-hidden', on ? 'false' : 'true');
       }
     }
+  }
+
+  function _applyAutomixDependents(enabled) {
+    var master = document.querySelector('input[type="checkbox"][data-bind="automix"]');
+    var on = typeof enabled === 'boolean' ? enabled : (master ? master.checked : false);
+    var binds = ['automix_album_gapless', 'automix_tempo_match', 'automix_auto_transition'];
+    binds.forEach(function (b) {
+      var row = document.querySelector('.settings-row[data-bind="' + b + '"]');
+      if (!row) return;
+      row.classList.toggle('settings-row-disabled', !on);
+      var input = row.querySelector('input[type="checkbox"]');
+      if (input) input.disabled = !on;
+    });
   }
 
   function _applySpatialParam(key, value) {
@@ -2907,13 +3024,22 @@
       var match = row.options.find(function (o) { return o.value === val; });
       return match ? match.label : (row.options[0] ? row.options[0].label : '—');
     }
+    function findHtml(val) {
+      var match = row.options.find(function (o) { return o.value === val; });
+      return match && match.html ? match.html : '';
+    }
+    function setValueDisplay(val) {
+      var html = findHtml(val);
+      if (html) valueEl.innerHTML = html;
+      else valueEl.textContent = findLabel(val);
+    }
     function findValue(val) {
       var match = row.options.find(function (o) { return o.value === val; });
       return match ? match.value : (row.options[0] ? row.options[0].value : '');
     }
 
     var currentVal = findValue(currentValue);
-    valueEl.textContent = findLabel(currentVal);
+    setValueDisplay(currentVal);
     _refreshSelectedItem(menu, currentVal);
 
     function positionMenu() {
@@ -2954,7 +3080,7 @@
       item._selectItemClickHandler = function (e) {
         e.stopPropagation();
         var val = this.dataset.value;
-        valueEl.textContent = findLabel(val);
+        setValueDisplay(val);
         closeMenu();
         _refreshSelectedItem(menu, val);
         App.utils.call('save_settings', JSON.stringify({ [row.bind]: val }));

@@ -71,12 +71,17 @@
     wasapi_exclusive: 1,
     wasapi_exclusive_notice: 1,
     audio_output_device: 1,
+    acrylic_background: 1,
     automix: 1,
     radical_transitions: 1,
+    automix_album_gapless: 1,
+    automix_tempo_match: 1,
+    automix_auto_transition: 1,
     video_background: 1,
     np_default_view: 1,
     smtc_lyrics: 1,
     taskbar_thumb_controls: 1,
+    background_tray: 1,
     track_notify: 1,
     taskbar_lyrics: 1,
     discord_rpc: 1,
@@ -671,7 +676,7 @@
 
     var curPage = (window.App && App.state && App.state.currentPage) || '';
     var curParams = (window.App && App.state && App.state.currentPageParams) || null;
-    if (curPage === 'search' || curPage === 'about') return true;
+    if (curPage === 'search' || curPage === 'about' || curPage === 'yearly_report') return true;
     if (curPage === 'playlists' && curParams && curParams.playlist_id) return true;
     if (curPage === 'your_mix' && curParams && curParams.mix_detail) return true;
 
@@ -715,6 +720,8 @@
             titleEl.textContent = _t('common.search', '搜索');
           } else if (curPage === 'about') {
             titleEl.textContent = _t('settings.section.about', '关于');
+          } else if (curPage === 'yearly_report') {
+            titleEl.textContent = _t('yearlyReport.title', '年度周报');
           } else {
             var h = document.querySelector('#page-container .detail-name, #page-container .ym-mix-detail-title, #page-container .playlist-title');
             titleEl.textContent = h ? (h.textContent || '').trim() : '';
@@ -1768,6 +1775,20 @@
     var pred = _getAndroidPredictiveTarget();
     var predIsPageContainer = !!(pred && pred.el && pred.el.id === 'page-container');
     if (pred && pred.el && !predIsPageContainer) _clearInlineMotion(pred.el);
+
+    // 0. Close fullscreen Artwork Viewer or Yearly Story overlay if open
+    var artViewer = document.querySelector('.artwork-viewer-layer.open');
+    if (artViewer && window.App && App.artworkViewer && typeof App.artworkViewer.close === 'function') {
+      App.artworkViewer.close();
+      return 'handled';
+    }
+    if (document.body.classList.contains('yr-story-open')) {
+      var storyClose = document.querySelector('.yr-story [data-replay-close]');
+      if (storyClose) {
+        storyClose.click();
+        return 'handled';
+      }
+    }
 
     // 1. Close open modal dialogs / overlays
     var openDialog = document.querySelector('.dialog-overlay.open, .md-dialog-overlay.open');
