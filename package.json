@@ -132,13 +132,16 @@
         }
       ],
       "category": "public.app-category.music",
+      "icon": "build/icon.icns",
       "identity": null,
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "files": [
-        "electron/bin/darwin/**/*"
+        "electron/bin/darwin/**/*",
+        "build/icon-mac.png",
+        "build/icon-mac-dark.png"
       ],
       "asarUnpack": [
         "node_modules/better-sqlite3/**/*",

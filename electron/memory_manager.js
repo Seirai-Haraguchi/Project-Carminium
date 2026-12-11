@@ -2,11 +2,17 @@
 
 const { ipcMain } = require('electron');
 
-const _THRESHOLDS = {
-  off:        { soft: 300, hard: 400, critical: 500 },
-  normal:     { soft: 200, hard: 280, critical: 350 },
-  aggressive: { soft: 150, hard: 200, critical: 260 },
-};
+const _THRESHOLDS = process.platform === 'darwin'
+  ? {
+      off:        { soft: 800, hard: 1000, critical: 1200 },
+      normal:     { soft: 600, hard: 850, critical: 1100 },
+      aggressive: { soft: 400, hard: 600, critical: 800 },
+    }
+  : {
+      off:        { soft: 300, hard: 400, critical: 500 },
+      normal:     { soft: 200, hard: 280, critical: 350 },
+      aggressive: { soft: 150, hard: 200, critical: 260 },
+    };
 
 let RSS_SOFT_MB = 200;
 let RSS_HARD_MB = 280;

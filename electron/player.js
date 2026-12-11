@@ -220,7 +220,8 @@ class MusicPlayer extends EventEmitter {
     if (!path) return true;
     if (path.startsWith('http://') || path.startsWith('https://')) return true;
     const ext = path.split('.').pop().toLowerCase();
-    const browserDecodable = ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'mp4', 'weba', 'webm'];
+    // 标准 Electron 构建不包含专利编解码器（AAC/M4A/MP4），交由内置 FFmpeg 解码
+    const browserDecodable = ['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'weba', 'webm'];
     return !browserDecodable.includes(ext);
   }
 

@@ -26,8 +26,7 @@ const fs = require('fs');
 const { getInstance: getMemoryManager } = require('./memory_manager');
 const WindowMaterial = require('./window_material');
 
-app.commandLine.appendSwitch('enable-features',
-  'HardwareMediaKeyHandling,MediaSessionService');
+const _BASE_ENABLE_FEATURES = 'HardwareMediaKeyHandling,MediaSessionService';
 
 function _readMemOptLevel() {
   try {
@@ -270,6 +269,7 @@ const _ENABLE_FEATURES_MEM = [
 ].join(',');
 
 if (_memOptLevel === 'off') {
+  app.commandLine.appendSwitch('enable-features', _BASE_ENABLE_FEATURES);
   app.commandLine.appendSwitch('disable-features', 'MediaSessionSegmentation');
 
 } else {
@@ -291,8 +291,9 @@ if (_memOptLevel === 'off') {
   app.commandLine.appendSwitch('disable-speech-api');
   app.commandLine.appendSwitch('renderer-process-limit', '1');
   app.commandLine.appendSwitch('disable-gpu-watchdog');
-  app.commandLine.appendSwitch('disk-cache-size', String(8 * 1024 * 1024));
-  app.commandLine.appendSwitch('media-cache-size', String(8 * 1024 * 1024));
+  const cacheBytes = process.platform === 'darwin' ? 64 * 1024 * 1024 : 16 * 1024 * 1024;
+  app.commandLine.appendSwitch('disk-cache-size', String(cacheBytes));
+  app.commandLine.appendSwitch('media-cache-size', String(cacheBytes));
 
   if (_memOptLevel === 'aggressive') {
     app.commandLine.appendSwitch('disable-features',
@@ -301,14 +302,12 @@ if (_memOptLevel === 'off') {
     app.commandLine.appendSwitch('disable-features', _DISABLE_FEATURES_NORMAL);
   }
 
-  app.commandLine.appendSwitch('enable-features', _ENABLE_FEATURES_MEM);
+  app.commandLine.appendSwitch('enable-features', _BASE_ENABLE_FEATURES + ',' + _ENABLE_FEATURES_MEM);
 
-  if (_memOptLevel === 'aggressive') {
-    app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
+  if (_memOptLevel === 'aggressive' && process.platform !== 'darwin') {
     app.commandLine.appendSwitch('disable-accelerated-video-decode');
     app.commandLine.appendSwitch('disable-accelerated-mjpeg-decode');
     app.commandLine.appendSwitch('disable-frame-rate-overlay');
-
   }
 }
 
@@ -319,14 +318,16 @@ if (process.env.CARMINIUM_IN_PROCESS_GPU === '1') {
 
 if (_memOptLevel === 'aggressive') {
   require('v8').setFlagsFromString(
-    '--max-old-space-size=96 ' +
-    '--max-semi-space-size=8 ' +
-    '--gc-global ' +
-    '--stress-incremental-marking ' +
-    '--reuse-registers'
+    process.platform === 'darwin'
+      ? '--max-old-space-size=256'
+      : '--max-old-space-size=192 --max-semi-space-size=8 --reuse-registers'
   );
 } else if (_memOptLevel === 'normal') {
-  require('v8').setFlagsFromString('--max-old-space-size=128');
+  require('v8').setFlagsFromString(
+    process.platform === 'darwin'
+      ? '--max-old-space-size=512'
+      : '--max-old-space-size=256'
+  );
 }
 
 if (_memOptLevel === 'normal' || _memOptLevel === 'aggressive') {
@@ -1071,9 +1072,14 @@ function toggleMainWindow() {
 
 
 function _loadAppIcon(isDark) {
-  const primary = isDark ? 'icon-dark.png' : 'icon.png';
-  const fallback = isDark ? 'icon.png' : 'icon-dark.png';
-  for (const name of [primary, fallback]) {
+  const candidates = process.platform === 'darwin'
+    ? (isDark
+        ? ['icon-mac-dark.png', 'icon-mac.png', 'icon-dark.png', 'icon.png']
+        : ['icon-mac.png', 'icon-mac-dark.png', 'icon.png', 'icon-dark.png'])
+    : (isDark
+        ? ['icon-dark.png', 'icon.png']
+        : ['icon.png', 'icon-dark.png']);
+  for (const name of candidates) {
     const iconPath = path.join(__dirname, '..', 'build', name);
     try {
       if (fs.existsSync(iconPath)) {
@@ -1398,23 +1404,29 @@ async function initializeApp() {
           mainWindow.setTitle(APP_TITLE);
           return;
         }
-        const pos = _formatTime(player.position);
         const title = track.title || '';
         const artist = track.artist || track.album_artist || '';
         let songInfo = title;
         if (artist) songInfo = `${title} - ${artist}`;
+        if (process.platform === 'darwin') {
+          mainWindow.setTitle(`${songInfo} | ${APP_TITLE}`);
+          return;
+        }
+        const pos = _formatTime(player.position);
         mainWindow.setTitle(`${pos} ${songInfo} | ${APP_TITLE}`);
       }
 
       player.on('track_changed', _updateWindowTitle);
       player.on('state_changed', _updateWindowTitle);
-      player.on('position_changed', () => {
-        if (_titleTimer) return;
-        _titleTimer = setTimeout(() => {
-          _titleTimer = null;
-          _updateWindowTitle();
-        }, 1000);
-      });
+      if (process.platform !== 'darwin') {
+        player.on('position_changed', () => {
+          if (_titleTimer) return;
+          _titleTimer = setTimeout(() => {
+            _titleTimer = null;
+            _updateWindowTitle();
+          }, 1000);
+        });
+      }
     }
 
     if (process.platform === 'darwin') {
