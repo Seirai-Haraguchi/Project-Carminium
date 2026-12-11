@@ -225,35 +225,6 @@ impl PlayerState {
         self.start_current_track_with_options(app, db, 0.0, false);
     }
 
-    pub fn play_tracks_at<R: Runtime>(
-        &self,
-        app: &AppHandle<R>,
-        db: &Arc<LibraryDb>,
-        mut tracks: Vec<Track>,
-        start_index: usize,
-        position_ms: f64,
-        paused: bool,
-    ) {
-        if tracks.is_empty() {
-            return;
-        }
-        for t in tracks.iter_mut() {
-            if t.lyrics.is_none() || t.path.is_empty() {
-                if let Ok(Some(full)) = db.get_track(&t.id) {
-                    *t = full;
-                }
-            }
-        }
-        let clamped_idx = start_index.min(tracks.len() - 1);
-        {
-            let mut inner = self.inner.lock().unwrap();
-            inner.original_queue = tracks.clone();
-            inner.queue = tracks;
-            inner.current_index = clamped_idx as isize;
-        }
-        self.start_current_track_with_options(app, db, position_ms.max(0.0), paused);
-    }
-
     pub fn play<R: Runtime>(&self, app: &AppHandle<R>, db: &Arc<LibraryDb>) {
         let should_start = {
             let inner = self.inner.lock().unwrap();
