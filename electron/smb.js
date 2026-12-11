@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { exec, execSync } = require('child_process');
+const { exec, execSync, execFile, execFileSync } = require('child_process');
 
 const SUPPORTED_AUDIO_EXT = new Set([
   '.mp3', '.flac', '.ogg', '.wav', '.m4a', '.aac', '.opus', '.wma',
@@ -118,6 +118,17 @@ class SMBClient {
           return { ok: true, version: 'SMB/CIFS' };
         }
         return { ok: false, error: result.error };
+      } else if (process.platform === 'darwin') {
+        const tmpMount = path.join(os.tmpdir(), `carminium_smb_test_${Date.now()}`);
+        try { fs.mkdirSync(tmpMount, { recursive: true }); } catch {}
+        const result = await _darwinMount(this._host, this._shareName, tmpMount, this._username, this._password, this._domain);
+        if (result.ok) {
+          _darwinUnmount(tmpMount);
+          try { fs.rmdirSync(tmpMount); } catch {}
+          return { ok: true, version: 'SMB/CIFS' };
+        }
+        try { fs.rmdirSync(tmpMount); } catch {}
+        return { ok: false, error: result.error };
       } else {
         return { ok: false, error: '当前平台不支持 SMB 连接' };
       }
@@ -153,6 +164,17 @@ class SMBClient {
       this._mountPoint = tmpMount;
       this._connected = true;
       return { ok: true, mountPoint: this._mountPoint };
+    } else if (process.platform === 'darwin') {
+      const tmpMount = path.join(os.tmpdir(), `carminium_smb_${Date.now()}`);
+      try { fs.mkdirSync(tmpMount, { recursive: true }); } catch {}
+      const result = await _darwinMount(this._host, this._shareName, tmpMount, this._username, this._password, this._domain);
+      if (!result.ok) {
+        try { fs.rmdirSync(tmpMount); } catch {}
+        return { ok: false, error: result.error };
+      }
+      this._mountPoint = tmpMount;
+      this._connected = true;
+      return { ok: true, mountPoint: this._mountPoint };
     } else {
       return { ok: false, error: '当前平台不支持 SMB 连接' };
     }
@@ -166,6 +188,9 @@ class SMBClient {
       this._driveLetter = null;
     } else if (process.platform === 'linux' && this._mountPoint) {
       _linuxUnmount(this._mountPoint);
+      try { fs.rmdirSync(this._mountPoint); } catch {}
+    } else if (process.platform === 'darwin' && this._mountPoint) {
+      _darwinUnmount(this._mountPoint);
       try { fs.rmdirSync(this._mountPoint); } catch {}
     }
 
@@ -302,6 +327,40 @@ function _linuxUnmount(mountPoint) {
   try {
     execSync(`umount "${mountPoint}"`, { stdio: 'pipe', timeout: 10000 });
   } catch {  }
+}
+
+function _darwinMount(host, shareName, mountPoint, username, password, domain) {
+  return new Promise((resolve) => {
+    const cleanShare = String(shareName || '').replace(/^[\\/]+/, '').replace(/[\\/]+$/, '');
+    const shareSegs = cleanShare.split(/[\\/]+/).filter(Boolean).map(encodeURIComponent).join('/');
+    let auth = '';
+    if (username) {
+      const domPart = domain ? `${encodeURIComponent(domain)};` : '';
+      const userPart = encodeURIComponent(username);
+      const passPart = password ? `:${encodeURIComponent(password)}` : '';
+      auth = `${domPart}${userPart}${passPart}@`;
+    } else {
+      auth = 'guest@';
+    }
+    const smbUrl = `//${auth}${encodeURIComponent(host)}/${shareSegs}`;
+    execFile('mount_smbfs', ['-N', smbUrl, mountPoint], { timeout: 15000 }, (err, _stdout, stderr) => {
+      if (err) {
+        resolve({ ok: false, error: (stderr && stderr.trim()) || err.message || 'mount_smbfs 失败' });
+      } else {
+        resolve({ ok: true });
+      }
+    });
+  });
+}
+
+function _darwinUnmount(mountPoint) {
+  try {
+    execFileSync('umount', [mountPoint], { stdio: 'pipe', timeout: 10000 });
+  } catch {
+    try {
+      execFileSync('diskutil', ['unmount', 'force', mountPoint], { stdio: 'pipe', timeout: 10000 });
+    } catch {  }
+  }
 }
 
 

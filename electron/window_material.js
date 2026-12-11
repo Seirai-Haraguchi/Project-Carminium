@@ -1,8 +1,8 @@
 'use strict';
 
-// ── 亚克力窗口背景（Windows 11 22H2+）─────────────────────────────────
-// 材质由 DWM 画在窗口合成面「之下」，所以两件事必须成对：
-//   1. setBackgroundMaterial('acrylic' | 'none')
+// ── 窗口半透明材质（Windows 11 22H2+ Acrylic / macOS Vibrancy）──────────
+// 材质由系统合成器画在窗口内容「之下」，所以两件事必须成对：
+//   1. Windows: setBackgroundMaterial('acrylic' | 'none')；macOS: setVibrancy('under-window' | null)
 //   2. 窗口底色带 alpha（#00000000 / 回到不透明色）
 // 只做 1 不做 2，网页再透明也只能露出窗口自己的底色——这是最常见的「开了没效果」。
 // 网页侧（web/style.css 的 html.acrylic-window）只负责让出底色并铺 Tinted 层。
@@ -13,6 +13,7 @@
 const MIN_BUILD = 22621;   // Windows 11 22H2 起才有 DWMWA_SYSTEMBACKDROP_TYPE
 
 function isSupported() {
+  if (process.platform === 'darwin') return true;
   if (process.platform !== 'win32') return false;
   try {
     // process.getSystemVersion() 形如 '10.0.22621'
@@ -31,10 +32,14 @@ function apply(win, on, fallbackColor) {
   if (!isSupported()) return false;
   const active = !!on;
   try {
-    win.setBackgroundMaterial(active ? 'acrylic' : 'none');
+    if (process.platform === 'darwin') {
+      win.setVibrancy(active ? 'under-window' : null);
+    } else {
+      win.setBackgroundMaterial(active ? 'acrylic' : 'none');
+    }
     win.setBackgroundColor(active ? '#00000000' : (fallbackColor || '#111318'));
   } catch (e) {
-    console.warn('[window-material] 应用亚克力材质失败:', e && e.message);
+    console.warn('[window-material] 应用窗口材质失败:', e && e.message);
     return false;
   }
   return active;

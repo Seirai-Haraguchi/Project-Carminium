@@ -8897,6 +8897,21 @@ body.settings-active.np-fullscreen .title-bar-center {
 
 }
 
+/* macOS 使用原生 titleBarStyle: 'hiddenInset' 红绿灯，隐藏 HTML 假按钮并预留左侧空间 */
+.platform-darwin .title-bar-btn.title-bar-close,
+.platform-darwin .title-bar-btn.title-bar-min,
+.platform-darwin .title-bar-btn.title-bar-max {
+  display: none;
+}
+
+.platform-darwin .title-bar-left {
+  padding-left: 74px;
+}
+
+.platform-darwin.window-fullscreen .title-bar-left {
+  padding-left: 0;
+}
+
 .title-bar-logo {
   display: flex;
   align-items: center;

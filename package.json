@@ -18,10 +18,12 @@
     "install:win": "npm install && npm run rebuild",
     "build:native": "cd native && zig build copy -Doptimize=ReleaseFast",
     "build:native:linux": "cd native && zig build copy -Doptimize=ReleaseFast -Dtarget=x86_64-linux-gnu",
+    "build:native:mac": "cd native && zig build copy -Doptimize=ReleaseFast -Dmacos-sdk=\"$(xcrun --show-sdk-path)\"",
     "build": "node scripts/sync-version.js && electron-builder --win",
     "build:dir": "node scripts/sync-version.js && electron-builder --win --dir",
     "build:portable": "node scripts/sync-version.js && electron-builder --win portable",
     "build:linux": "node scripts/sync-version.js && npm run build:native:linux && electron-builder --linux",
+    "build:mac": "node scripts/sync-version.js && npm run build:native:mac && electron-builder --mac",
     "build:all": "npm run build:native && npm run rebuild && npm run build",
     "test:automix": "node scripts/bench/automix_upgrade_test.js",
     "test:spatial": "node scripts/bench/spatial_worklet_test.js && node scripts/bench/spatial_bench.js",
@@ -131,6 +133,10 @@
       ],
       "category": "public.app-category.music",
       "identity": null,
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "files": [
         "electron/bin/darwin/**/*"
       ],

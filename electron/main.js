@@ -20,7 +20,7 @@ try {
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
 const electron = require('electron');
-const { app, BrowserWindow, nativeImage, shell, dialog, nativeTheme } = electron;
+const { app, BrowserWindow, Menu, nativeImage, shell, dialog, nativeTheme } = electron;
 const path = require('path');
 const fs = require('fs');
 const { getInstance: getMemoryManager } = require('./memory_manager');
@@ -914,6 +914,128 @@ function _getMainWindow() {
 }
 
 
+function _setupMacApplicationMenu() {
+  if (process.platform !== 'darwin') return;
+  const template = [
+    {
+      label: 'Project Carminium',
+      submenu: [
+        { role: 'about', label: '关于 Project Carminium' },
+        { type: 'separator' },
+        {
+          label: '设置…',
+          accelerator: 'Cmd+,',
+          click: () => showMainWindow('settings'),
+        },
+        { type: 'separator' },
+        { role: 'services', label: '服务' },
+        { type: 'separator' },
+        { role: 'hide', label: '隐藏 Project Carminium' },
+        { role: 'hideOthers', label: '隐藏其他' },
+        { role: 'unhide', label: '全部显示' },
+        { type: 'separator' },
+        {
+          label: '退出 Project Carminium',
+          accelerator: 'Cmd+Q',
+          click: () => {
+            _quitRequested = true;
+            app.quit();
+          },
+        },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '拷贝' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '播放',
+      submenu: [
+        {
+          label: '播放 / 暂停',
+          accelerator: 'Cmd+P',
+          click: () => {
+            if (!player) return;
+            if (player.isPlaying) player.pause();
+            else player.play();
+          },
+        },
+        {
+          label: '上一首',
+          accelerator: 'Cmd+Left',
+          click: () => { if (player) player.prevTrack(); },
+        },
+        {
+          label: '下一首',
+          accelerator: 'Cmd+Right',
+          click: () => { if (player) player.nextTrack(); },
+        },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '重新加载' },
+        { role: 'toggleDevTools', label: '切换开发者工具' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '进入全屏幕' },
+      ],
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'zoom', label: '缩放' },
+        { role: 'close', label: '关闭窗口' },
+        { type: 'separator' },
+        { role: 'front', label: '前置全部窗口' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function _updateMacDockMenu() {
+  if (process.platform !== 'darwin' || !app.dock || !app.dock.setMenu) return;
+  const track = player && player.currentTrack;
+  const isPlaying = !!(player && player.isPlaying);
+  const items = [];
+  if (track && (track.title || track.artist)) {
+    const label = track.artist ? `${track.title || '未知曲目'} — ${track.artist}` : track.title;
+    items.push({ label, enabled: false });
+    items.push({ type: 'separator' });
+  }
+  items.push(
+    {
+      label: isPlaying ? '暂停' : '播放',
+      click: () => {
+        if (!player) return;
+        if (player.isPlaying) player.pause();
+        else player.play();
+      },
+    },
+    {
+      label: '上一首',
+      click: () => { if (player) player.prevTrack(); },
+    },
+    {
+      label: '下一首',
+      click: () => { if (player) player.nextTrack(); },
+    }
+  );
+  try {
+    app.dock.setMenu(Menu.buildFromTemplate(items));
+  } catch {  }
+}
+
 // 统一唤起入口：托盘单击/双击、菜单里的「显示主界面」、单实例二次启动、macOS dock 都走这里。
 // 窗口只是被隐藏（托盘常驻）时不能重建 —— 重建会丢掉渲染侧状态和播放界面。
 function showMainWindow(page) {
@@ -979,8 +1101,15 @@ function createMainWindow() {
   // 亚克力背景：材质 + 0 alpha 底色必须在创建时就给上，否则首帧会是一块不透明底，
   // 之后运行期再切（set_window_acrylic）也只会看到「材质开了但透不出来」。
   // 不支持的系统（非 Win11 22H2+）直接走原来的不透明窗口。
+  const isMac = process.platform === 'darwin';
   const acrylicOn = WindowMaterial.isSupported() &&
     settings.get('acrylic_background', false) === true;
+
+  const materialOpts = acrylicOn
+    ? (isMac
+        ? { backgroundColor: '#00000000', vibrancy: 'under-window', visualEffectState: 'followWindow' }
+        : { backgroundColor: '#00000000', backgroundMaterial: 'acrylic' })
+    : {};
 
   mainWindow = new BrowserWindow({
     width: 1152,
@@ -991,8 +1120,10 @@ function createMainWindow() {
     icon: appIcon,
     show: false,
     autoHideMenuBar: true,
-    frame: false,
-    ...(acrylicOn ? { backgroundColor: '#00000000', backgroundMaterial: 'acrylic' } : {}),
+    ...(isMac
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 12 } }
+      : { frame: false }),
+    ...materialOpts,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1078,8 +1209,11 @@ function createMainWindow() {
   });
 
   mainWindow.on('closed', () => {
-    if (_probeLogTray) console.log('[main] mainWindow closed → shutdown');
+    if (_probeLogTray) console.log('[main] mainWindow closed');
     mainWindow = null;
+    if (process.platform === 'darwin' && !_quitRequested) {
+      return;
+    }
     if (bridge) bridge.close();
     // 任务栏歌词/小窗都是独立的 BrowserWindow，只要它们还活着
     // window-all-closed 就永远不会触发：主窗一关必须自己走退出流程，
@@ -1283,9 +1417,26 @@ async function initializeApp() {
       });
     }
 
+    if (process.platform === 'darwin') {
+      _setupMacApplicationMenu();
+      _updateMacDockMenu();
+      player.on('track_changed', _updateMacDockMenu);
+      player.on('state_changed', _updateMacDockMenu);
+      const dockIcon = _loadAppIcon(nativeTheme.shouldUseDarkColors);
+      if (dockIcon && app.dock && app.dock.setIcon) {
+        try { app.dock.setIcon(dockIcon); } catch {  }
+      }
+    }
+
     nativeTheme.on('updated', () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.setIcon(_loadAppIcon(nativeTheme.shouldUseDarkColors));
+      const icon = _loadAppIcon(nativeTheme.shouldUseDarkColors);
+      if (!icon) return;
+      if (process.platform === 'darwin') {
+        if (app.dock && app.dock.setIcon) {
+          try { app.dock.setIcon(icon); } catch {  }
+        }
+      } else if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setIcon(icon);
       }
     });
 
@@ -1381,8 +1532,10 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => {
   if (_probeLogTray) console.log('[main] window-all-closed');
-  shutdown();
-  app.quit();
+  if (process.platform !== 'darwin') {
+    shutdown();
+    app.quit();
+  }
 });
 
 app.on('before-quit', () => {

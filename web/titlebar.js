@@ -18,6 +18,7 @@
 
   var _platform = (window.__electronAPI && window.__electronAPI.platform) || 'win32';
   var _isWin = _platform === 'win32';
+  var _isMac = _platform === 'darwin';
 
   var TRAFFIC_SVG = {
     close:    '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg>',
@@ -92,9 +93,9 @@
 
   function init() {
     document.body.classList.add('platform-' + _platform);
-    if (!_isWin) document.body.classList.add('platform-non-win');
+    if (!_isWin && !_isMac) document.body.classList.add('platform-non-win');
 
-    if (!_isWin) _rearrangeTrafficLights();
+    if (!_isWin && !_isMac) _rearrangeTrafficLights();
 
     _applyIcons();
     _bindMiniWindowButton();
@@ -181,6 +182,7 @@
 
 
   function _bindDoubleClick() {
+    if (_isMac) return; // macOS 原生 hiddenInset 标题栏会自动按系统设置缩放或最小化
     var titleBar = document.getElementById('title-bar');
     if (!titleBar) return;
 
