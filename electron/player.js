@@ -278,12 +278,7 @@ class MusicPlayer extends EventEmitter {
     this.emit('position_changed', 0);
     this._emitQueueChangedDelayed(400);
 
-    if (this._shuffle && this._current_index >= 0) {
-      if (!this._shuffle_history.length ||
-          this._shuffle_history[this._shuffle_history.length - 1] !== this._current_index) {
-        this._shuffle_history.push(this._current_index);
-      }
-    }
+    this._rememberShuffleIndex(this._current_index);
 
     this._schedulePreloadNext(1200);
   }
@@ -314,7 +309,7 @@ class MusicPlayer extends EventEmitter {
 
     const index = Math.max(0, Math.min(startIndex, this._queue.length - 1));
     this._current_index = index;
-    if (this._shuffle) this._shuffle_history.push(index);
+    this._rememberShuffleIndex(index);
     const start = Math.max(0, Number(positionMs) || 0);
     this._fe_position = start;
     this._fe_state = startPaused ? 'paused' : 'stopped';
@@ -470,6 +465,24 @@ class MusicPlayer extends EventEmitter {
     return [...this._queue];
   }
 
+  // 歌手链接等只影响显示的元数据变更：原地刷新队列与原始队列，避免重新开始播放。
+  refreshTrackMetadata(resolver) {
+    if (typeof resolver !== 'function') return false;
+    let changed = false;
+    for (const queue of [this._queue, this._original_queue]) {
+      if (!Array.isArray(queue)) continue;
+      for (const track of queue) {
+        if (!track || !track.id) continue;
+        const fresh = resolver(track);
+        if (!fresh) continue;
+        Object.assign(track, fresh);
+        changed = true;
+      }
+    }
+    if (changed) this._emitQueueChanged();
+    return changed;
+  }
+
   get current_index() {
     return this._current_index;
   }
@@ -480,6 +493,17 @@ class MusicPlayer extends EventEmitter {
       current_index: this._current_index,
     };
     this.emit('queue_changed', JSON.stringify(data));
+  }
+
+  _rememberShuffleIndex(index) {
+    if (!this._shuffle || index < 0) return;
+    const history = this._shuffle_history;
+    if (history.length && history[history.length - 1] === index) return;
+    history.push(index);
+    // Repeat-all can run forever. Keep enough history for Back without
+    // growing one entry per played song for the entire session.
+    const max = Math.max(100, this._queue.length + 100);
+    if (history.length > max) history.splice(0, history.length - max);
   }
 
   _emitQueueChangedDelayed(delayMs) {
@@ -574,11 +598,7 @@ class MusicPlayer extends EventEmitter {
     if (index < 0 || index >= this._queue.length) return;
     this._cancelScheduledPreload();
     this._current_index = index;
-    if (this._shuffle) {
-      if (!this._shuffle_history.length || this._shuffle_history[this._shuffle_history.length - 1] !== index) {
-        this._shuffle_history.push(index);
-      }
-    }
+    this._rememberShuffleIndex(index);
     const track = this._queue[index];
     this._fe_position = 0;
     this._fe_state = 'stopped';
@@ -924,12 +944,7 @@ class MusicPlayer extends EventEmitter {
     this.emit('position_changed', seekOffset);
     this._emitQueueChangedDelayed(400);
 
-    if (this._shuffle && this._current_index >= 0) {
-      if (!this._shuffle_history.length ||
-          this._shuffle_history[this._shuffle_history.length - 1] !== this._current_index) {
-        this._shuffle_history.push(this._current_index);
-      }
-    }
+    this._rememberShuffleIndex(this._current_index);
 
     this._schedulePreloadNext(1200);
   }
@@ -1450,11 +1465,7 @@ class MusicPlayer extends EventEmitter {
       }
     }
     this._current_index = nxt;
-    if (this._shuffle) {
-      if (!this._shuffle_history.length || this._shuffle_history[this._shuffle_history.length - 1] !== nxt) {
-        this._shuffle_history.push(nxt);
-      }
-    }
+    this._rememberShuffleIndex(nxt);
     const track = this._queue[nxt];
     this._fe_position = 0;
     this.emit('track_changed', JSON.stringify(track));

@@ -69,11 +69,11 @@
           '</div>' +
           '<div class="about-version-expander" id="about-version-expander">' +
             '<div class="about-version-expander-inner">' +
-              '<p class="about-copyright">Project Carminium, Version <span id="about-detail-version">…</span></p>' +
+              '<p class="about-copyright">' + (window.App && App.appIdentity ? App.appIdentity.getName() : 'Project Carminium') + ', Version <span id="about-detail-version">…</span></p>' +
               '<p class="about-copyright"><span data-i18n="about.buildLabel">构建版本</span>: <span id="about-detail-build">…</span></p>' +
-              '<p class="about-copyright">© 2026 Seirai Haraguchi, YUNOFACTORY. All rights reserved.</p>' +
+              '<p class="about-copyright">© 2026 Genzaka Sayuri, YUNOFACTORY. All rights reserved.</p>' +
               '<p class="about-copyright">"Carminium" is an Open-Source Software.</p>' +
-              '<p class="about-copyright">Made with ❤ by Seirai Haraguchi & AstrZero.</p>' +
+              '<p class="about-copyright">Made with ❤ by Genzaka Sayuri & AstrZero.</p>' +
               '<div class="about-links">' +
                 '<a class="btn-filled" href="' + GITHUB_REPO + '" target="_blank" rel="noopener noreferrer">' +
                   '<span data-i18n="about.githubRepo">GitHub 仓库</span>' +

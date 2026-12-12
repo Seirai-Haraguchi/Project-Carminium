@@ -291,6 +291,7 @@ let _lyricLineEls = null;
   var _beatLocalBasePos = 0;
   var _beatLastTickT = 0;
   var _beatIdleMs = 0;
+  var _beatBaseWarmMs = 0;   // 起播后拿到频谱的累计时长（预热期不打拍子）
   var _beatBaseBass = 0;
 
   // 背景律动＝频谱包络（可视化式），不是按 BPM 相位打拍子。
@@ -298,7 +299,84 @@ let _lyricLineEls = null;
   // 时间基保证 60/120Hz 下同一段音乐的起伏完全一致（不随帧率变快变慢）。
   var BEAT_ATTACK_MS = 40;
   var BEAT_RELEASE_MS = 120;   // 释放太快会闪、太慢会糊成一片；120ms 跟得上鼓点又不会抖
+  // 低频驱动用更快的起振：它决定"跳"的落点。40ms + 24ms 两级包络叠起来，
+  // 视觉会晚声音 60~100ms（听起来就是"拍子没踩上"）。中高频的 surge 层看不见，
+  // 保持原常数不动。
+  var BEAT_BASS_ATTACK_MS = 15;
+  var BEAT_PULSE_ATTACK_MS = 8;
+  var BEAT_PULSE_RELEASE_MS = 65;
   var BEAT_IDLE_MS = 1200;   // 连续这么久没拿到频谱 → 退化为极缓呼吸，别让背景彻底死掉
+  // 低频"相对突出量"在 dB 域里量。getByteFrequencyData 是 dB→byte 的线性映射
+  // （-100dB..-30dB ↔ 0..255），所以 bass（0..1）每差 1 就是 70dB。
+  // 🔴 真实混音的低频"床"常年压在 0.85~0.92，底鼓只在床上再顶 0.05~0.08（≈3~6dB）；
+  //    合成测试鼓点之间是静音（床≈0），一敲就是 +30dB。在线性域里量"比基线高多少"，
+  //    真实歌曲只能走到 0.2~0.4、测试素材却是满量程 —— 这就是"测试环境正常、
+  //    真实播放偏弱"的根因。回归必须用真实歌曲：`_preview/_real_beat_probe.js`。
+  var BEAT_DB_SPAN = 70;        // bass 0..1 对应的 dB 跨度
+  var BEAT_REL_DEAD_DB = 0.8;   // 基线噪声容限：低频床自身的抖动不该打拍子
+  var BEAT_REL_RANGE_DB = 4.0;  // 高出这么多 dB 记满量程（真实歌曲里一记清楚的底鼓）
+  // 预热只用于跳过"进全窗口/起播时 specBass 从 0 冲上来"的那一下。以前给 600ms，
+  // 等于每次打开全窗口头 0.6 秒完全不打拍子（再叠上延迟预热的空窗就是"一会没反应"）。
+  var BEAT_BASE_WARM_MS = 80;
+  var BEAT_BASE_TAU_MS = 1100;  // 之后基线慢慢跟（副歌整体变响时会多亮一会儿，再自然回落）
+
+  // 律动在流体上的可见幅度（鼓点越清楚越该看得见；嫌强/嫌弱只调这几个数）
+  var FLUID_BEAT_OPACITY_GAIN_DARK = 0.56;   // 暗色：流体层透明度 0.24 → 0.80
+  var FLUID_BEAT_OPACITY_GAIN_LIGHT = 0.60;  // 亮色
+  var FLUID_BEAT_GROW = 0.30;                 // 色团半径随鼓点最多涨这么多（原 0.22，肉眼不可辨）
+
+  // ── 音画同步 ────────────────────────────────────────────────────────
+  // 频谱是在「信号进输出链路的那一刻」取的，而耳朵听到要晚
+  // `engine.getOutputLatencyMs()`（100ms 分块 + WASAPI 缓冲 + 设备延迟）。
+  // 视觉却几乎不缓冲 → 律动比声音早整整一个输出延迟，听起来就是"跳不在鼓点上"。
+  // 对齐办法：把鼓点包络按时间存一小段，再推迟这个量读出来（引擎给歌词/进度用的是
+  // 同一个延迟模型，视觉和歌词因此落在同一个"听到的时刻"上）。
+  var BEAT_COMP_MAX_MS = 400;   // 上限：蓝牙/异常设备别把视觉推得离谱
+  var BEAT_HIST_MS = 900;       // 历史窗口（要大于上限）
+  var _beatPulseRaw = 0;        // 未延迟的检测包络
+  var _beatPulseHist = [];      // [{t, v}]，t = performance.now()
+  var _beatCompMs = 0;          // 实际使用的补偿量（缓动逼近目标）
+  var _beatCompReq = -1;        // 目标的平滑值（长 EMA），-1 = 还没取到过
+
+  function _beatCompensationMs() {
+    var engine = App.audioEngine;
+    if (!engine || !engine.getOutputLatencyMs) return 0;
+    var ms = 0;
+    try { ms = engine.getOutputLatencyMs() || 0; } catch (e) { return 0; }
+    if (!(ms > 0)) return 0;
+    return Math.min(ms, BEAT_COMP_MAX_MS);
+  }
+
+  function _beatPushHist(t, v) {
+    var h = _beatPulseHist;
+    h.push({ t: t, v: v });
+    var cut = t - BEAT_HIST_MS;
+    var drop = 0;
+    while (drop < h.length - 2 && h[drop].t < cut) drop++;
+    if (drop > 0) h.splice(0, drop);
+  }
+
+  // 读"delayMs 之前"的包络值（线性插值）；历史不够长时退回最早的一个样本
+  function _beatReadHist(t, delayMs) {
+    var h = _beatPulseHist;
+    if (!h.length) return 0;
+    if (!(delayMs > 0)) return h[h.length - 1].v;
+    var target = t - delayMs, i;
+    for (i = h.length - 1; i > 0; i--) {
+      if (h[i - 1].t <= target) break;
+    }
+    if (i === 0 && h[0].t > target) {
+      // 目标早于历史起点（刚启动、或延迟突然变大）：给最新的值，别给最旧的。
+      // 给最旧的值等于把画面钉死在一个常量上，要等历史攒够 delay 才开始动。
+      return h[h.length - 1].v;
+    }
+    var a = h[i - 1], b = h[i];
+    var span = b.t - a.t;
+    if (!(span > 0)) return b.v;
+    var k = (target - a.t) / span;
+    if (k < 0) k = 0; else if (k > 1) k = 1;
+    return a.v + (b.v - a.v) * k;
+  }
 
   function _beatEnv(cur, target, dt, attackMs, releaseMs) {
     var tau = target > cur ? attackMs : releaseMs;
@@ -329,10 +407,11 @@ let _lyricLineEls = null;
 
   np.getPrecisePosition = _beatGetPrecisePosition;
 
-  // 背景律动的两个自定义属性只作用在 .np-bg-covers 及其内部（scale / opacity）。
+  // 背景律动的两个自定义属性只作用在真正消费它的元素上。
   // 之前写在 #now-playing-pane 上：自定义属性会被整个子树继承，等于每帧让歌词、
   // 队列、控件那几千个节点全部样式失效重算，并且把背景组每帧拖进一次全屏重合成。
-  // 现在写到真正消费它的那个元素上，再限制到 30Hz + 变化阈值，避免无意义的重合成。
+  // 现在：--beat-scale 写 .np-bg-covers（只有它能用 transform），--beat-glow 直接写
+  // .np-bg-fluid（唯一消费方，写成内联变量就不再经过 .np-bg 向整组背景继承）。
   var _beatBgEl = null;
   var _beatLastWriteT = 0;
   var _beatLastScale = -1;
@@ -343,7 +422,7 @@ let _lyricLineEls = null;
 
   function _beatTargetEl() {
     if (!_beatBgEl || !_beatBgEl.isConnected) _beatBgEl = document.querySelector('.np-bg-covers');
-    if (!_beatGlowEl || !_beatGlowEl.isConnected) _beatGlowEl = document.querySelector('.np-bg');
+    if (!_beatGlowEl || !_beatGlowEl.isConnected) _beatGlowEl = document.querySelector('.np-bg-fluid');
     return _beatBgEl;
   }
 
@@ -351,7 +430,10 @@ let _lyricLineEls = null;
     var el = _beatTargetEl();
     if (!el) return;
     var t = performance.now();
-    if (t - _beatLastWriteT < 33) return;                       // 30Hz 上限
+    // 60Hz 写：律动要跟"听到的"对齐，33ms 的写入节流会再叠上半帧~一帧的落拍感。
+    // 变贵的是写入次数，不是合成量 —— 只写两个元素、只动 transform/opacity，
+    // 且下面仍有变化阈值过滤，静止时一次都不写。
+    if (t - _beatLastWriteT < 16) return;
     if (Math.abs(scale - _beatLastScale) < 0.002 &&
         Math.abs(surge - _beatLastSurge) < 0.004 &&
         Math.abs(glow - _beatLastGlow) < 0.004) return;          // 无可见变化就不写
@@ -361,18 +443,23 @@ let _lyricLineEls = null;
     _beatLastGlow = glow;
     el.style.setProperty('--beat-scale', scale.toFixed(4));
     el.style.setProperty('--beat-surge', surge.toFixed(3));
-    // 柔光层挂在 .np-bg 上（mask 的兄弟/上层），不进 covers 子树
+    // 流体层自己就是 --beat-glow 的唯一消费者
     if (_beatGlowEl) _beatGlowEl.style.setProperty('--beat-glow', glow.toFixed(3));
   }
 
   function _startBeatLoop() {
     if (_beatRafId) return;
     _beatPulse = 0;
+    _beatPulseRaw = 0;
+    _beatPulseHist = [];
     _beatSpecBass = 0;
     _beatSpecMid = 0;
     _beatSpecTreble = 0;
     _beatLastTickT = 0;
     _beatIdleMs = 0;
+    _beatBaseWarmMs = 0;
+    _beatCompMs = 0;
+    _beatCompReq = -1;
     _beatLastWriteT = 0;
     _beatLastScale = -1;
     _beatLastSurge = -1;
@@ -404,7 +491,12 @@ let _lyricLineEls = null;
     _beatLastTickT = 0;
     _beatIdleMs = 0;
     _beatBaseBass = 0;
+    _beatBaseWarmMs = 0;
+    _beatCompMs = 0;
+    _beatCompReq = -1;
     _beatPulse = 0;
+    _beatPulseRaw = 0;
+    _beatPulseHist = [];
     _beatSpecBass = 0;
     _beatSpecMid = 0;
     _beatSpecTreble = 0;
@@ -419,14 +511,15 @@ let _lyricLineEls = null;
       return;
     }
 
-    if (pane.classList.contains('video-active')) {
+    if (pane.classList.contains('video-active') && !_eggActive) {
       _beatRafId = requestAnimationFrame(_beatLoopTick);
       return;
     }
 
     // 亚克力模式：背景组不参与合成，律动没有可写的对象，整个循环直接停。
     // 关掉开关时 _applyAcrylicBackgroundClass 会重新启动它。
-    if (pane.classList.contains('np-acrylic')) {
+    // Logo 彩蛋要读 _beatPulse 驱动圆盘，所以彩蛋期间照常跑。
+    if (pane.classList.contains('np-acrylic') && !_eggActive) {
       _stopBeatLoop();
       return;
     }
@@ -460,33 +553,68 @@ let _lyricLineEls = null;
     }
 
     // 三段各自包络：越往上越"轻"，起得更快、落得更慢，接近频谱条的手感
-    _beatSpecBass = _beatEnv(_beatSpecBass, tBass, dt, BEAT_ATTACK_MS, BEAT_RELEASE_MS);
+    _beatSpecBass = _beatEnv(_beatSpecBass, tBass, dt, BEAT_BASS_ATTACK_MS, BEAT_RELEASE_MS);
     _beatSpecMid = _beatEnv(_beatSpecMid, tMid, dt, BEAT_ATTACK_MS * 0.8, BEAT_RELEASE_MS * 1.3);
     _beatSpecTreble = _beatEnv(_beatSpecTreble, tTreb, dt, BEAT_ATTACK_MS * 0.9, BEAT_RELEASE_MS * 1.7);
 
     var midN = Math.min(1, Math.max(0, (_beatSpecMid - 0.02) / 0.35));
     var trebN = Math.min(1, Math.max(0, _beatSpecTreble / 0.35));
 
-    // 用"比自己的慢基线高出多少"驱动，而不是绝对能量：
-    // 低频绝对值的起伏只有 0.5~0.75，直接映射到透明度只摆动 0.09，肉眼看不出来；
-    // 相对突出量能把每个鼓点拉到满量程，像可视化里柱子相对静音线的高度。
+    // 用"比自己的慢基线高出多少"驱动，而不是绝对能量：低频绝对值只在 0.8~0.97 摆，
+    // 直接映射到透明度看不出起伏。突出量在 dB 域里量（原因见 BEAT_DB_SPAN 处的说明）。
     var relBass = 0;
     if (hasData) {
-      _beatBaseBass = _beatEnv(_beatBaseBass, _beatSpecBass, dt, 1100, 1100);
-      relBass = Math.min(1, Math.max(0, (_beatSpecBass - _beatBaseBass * 0.95) / 0.30));
-    } else if (playing && _beatIdleMs > BEAT_IDLE_MS) {
-      var breath = 0.5 + 0.5 * Math.sin(nowT / 1400);
-      relBass = 0.15 + breath * 0.18;
+      _beatBaseWarmMs += dt;
+      if (_beatBaseWarmMs < BEAT_BASE_WARM_MS) {
+        // 预热期基线硬贴住信号（起播/进全窗口时 specBass 从 0 冲上来，不算鼓点）。
+        // 硬贴而不是慢慢跟：预热结束那一刻基线与信号相等，切到慢性基线时不会补一记假拍。
+        _beatBaseBass = _beatSpecBass;
+      } else {
+        _beatBaseBass = _beatEnv(_beatBaseBass, _beatSpecBass, dt, BEAT_BASE_TAU_MS, BEAT_BASE_TAU_MS);
+        var riseDb = (_beatSpecBass - _beatBaseBass) * BEAT_DB_SPAN;
+        relBass = Math.min(1, Math.max(0, (riseDb - BEAT_REL_DEAD_DB) / BEAT_REL_RANGE_DB));
+      }
+    } else {
+      // 断档（暂停 / 静音间隙 / 换歌）就重新计时：数据回来再预热一次，
+      // 否则旧基线会把回归后的第一记鼓点算成重拍。
+      _beatBaseWarmMs = 0;
+      if (playing && _beatIdleMs > BEAT_IDLE_MS) {
+        var breath = 0.5 + 0.5 * Math.sin(nowT / 1400);
+        relBass = 0.15 + breath * 0.18;
+      }
     }
 
-    _beatPulse = _beatEnv(_beatPulse, relBass, dt, 24, 55);
+    // 检测包络（快起）= 鼓点真正发生的时刻；显示用的 _beatPulse 是它往里推迟一个
+    // 输出延迟后的读数，所以"看到的跳"和"听到的鼓点"落在同一时刻。
+    _beatPulseRaw = _beatEnv(_beatPulseRaw, relBass, dt, BEAT_PULSE_ATTACK_MS, BEAT_PULSE_RELEASE_MS);
+    _beatPushHist(nowT, _beatPulseRaw);
+
+    // 补偿量必须两级平滑，否则律动会「一顿一顿地停一下」：
+    // ① 主进程每 100ms 用 `ca_get_buffered_bytes()` 报的是 WASAPI **实时填充量**，
+    //    它在低/高水位之间锯齿摆动（±几十 ms、10Hz）。拿它直接当延迟，读指针就会
+    //    每 100ms 前后跳几十毫秒 —— 看到的就是一段段"没反应"。
+    //    取长 EMA（1.5s）得到锯齿中值，才是真正的平均排队时长。
+    // ② 再按帧限速逼近；延迟真的变化（换设备 / 蓝牙稳定下来）时也平着移动，不瞬跳。
+    var compReq = _beatCompensationMs();
+    if (_beatCompReq < 0) _beatCompReq = compReq;
+    else _beatCompReq += (compReq - _beatCompReq) * (1 - Math.exp(-dt / 1500));
+    var compStep = _beatCompReq - _beatCompMs;
+    var compLim = 6 * Math.max(1, dt / 16.7);
+    if (compStep > compLim) compStep = compLim;
+    else if (compStep < -compLim) compStep = -compLim;
+    _beatCompMs += compStep;
+
+    _beatPulse = _beatReadHist(nowT, _beatCompMs);
 
     var scale = 1 + _beatPulse * 0.11;
     var surge = Math.min(0.6, midN * 0.32 + trebN * 0.42);
-    var glow = _beatPulse * 0.36;
+    // glow 就是 0..1 的鼓点包络：流体层透明度 = 常驻底值 + glow × 增益（CSS 里算），
+    // 同时传给 _drawFluid 涨色团半径、提亮颜色。这一层在 mask 之上，才是真正看得见的部分。
+    var glow = _beatPulse;
 
     _beatWritePulse(scale, surge, glow);
-    _drawFluid(nowT, _beatPulse);
+    // Logo 彩蛋期间流体层被 CSS 隐藏，不再每帧重绘
+    if (!pane.classList.contains('np-osu')) _drawFluid(nowT, _beatPulse);
 
     _beatRafId = requestAnimationFrame(_beatLoopTick);
   }
@@ -501,9 +629,7 @@ let _lyricLineEls = null;
           lyrics_jp_font: s.lyrics_jp_font || "",
           lyrics_jp_use_distinct: s.lyrics_jp_use_distinct !== false,
         };
-        progressiveBlurEnabled = !!s.lyrics_progressive_blur;
-        var wrap = document.getElementById('np-lyrics-wrap');
-        if (wrap) wrap.classList.toggle('progressive-blur', progressiveBlurEnabled);
+        np.refreshProgressiveBlur(!!s.lyrics_progressive_blur);
         lyricsCentered = !!s.lyrics_center;
         lyricsFontSize = parseInt(s.lyrics_font_size, 10) || 16;
         circularCover = !!s.circular_cover;
@@ -549,15 +675,21 @@ let _lyricLineEls = null;
 
   // ── 背景流体的运行时状态与循环（参考 AMLL 的 bg-render 思路）────────────
   // AMLL 用 WebGL：调色板 + mesh 控制点位移 + 音量推拉 + 周边暗角。这里等价地用
-  // 一块 120×72 的 canvas 每帧重绘几个色团（放大到全屏即天然模糊），
-  // 好处是色团真的在游动，而不是整张静态图平移/旋转。
-  var FLUID_W = 120, FLUID_H = 72;
+  // 一块 canvas 每帧重绘几个色团，好处是色团真的在游动，而不是整张静态图平移/旋转。
+  // 画布按显示尺寸的约三分之一分辨率分配（上限 720）：原先固定 120×72 放大到全屏后
+  // 色团边界被抹成一片雾，看起来像蒙了一层模糊；现在边界和层次都能看清，软件渲染时
+  // 每帧的填充量也还在可接受范围。
+  var FLUID_MIN_W = 160, FLUID_MAX_W = 720;
   var _fluidCanvasEl = null;
   var _fluidCtx = null;
   var _fluidPalette = null;
   var _fluidRaw = null;        // 封面原始取色（未按主题映射），切主题时用它重算
   var _fluidBlobs = [];
+  var _fluidRgb = null;        // 常驻色（rgb 数组），下标与色团一致
+  var _fluidRgbPeak = [];      // 鼓点满量程时的颜色，下标同上
   var _fluidLastDraw = 0;
+  var _fluidLastPush = -1;
+  var _fluidSizeAt = 0;
   var _fluidRafId = 0;
   var _fluidHostEl = null;     // .np-bg（判断是否处于视频背景模式）
 
@@ -573,6 +705,7 @@ let _lyricLineEls = null;
       // 亚克力模式同理：整组背景层已 display:none
       if (!_fluidHostEl || !_fluidHostEl.isConnected) _fluidHostEl = pane.querySelector('.np-bg');
       if (!pane.classList.contains('np-acrylic') &&
+          !pane.classList.contains('np-osu') &&
           !(_fluidHostEl && _fluidHostEl.classList.contains('video-active'))) {
         _drawFluid(performance.now(), _beatPulse);
       }
@@ -581,13 +714,27 @@ let _lyricLineEls = null;
     _fluidRafId = requestAnimationFrame(loop);
   }
 
+  // 按显示尺寸分配画布像素：色团只是平滑渐变，约三分之一分辨率就够，上限 720 兜住 4K
+  function _fluidResize() {
+    if (!_fluidCanvasEl) return;
+    var host = _fluidCanvasEl.parentElement;
+    var cw = host ? host.clientWidth : 0;
+    var ch = host ? host.clientHeight : 0;
+    if (!cw || !ch) return;
+    var w = Math.max(FLUID_MIN_W, Math.min(FLUID_MAX_W, Math.round(cw * 0.35)));
+    var h = Math.max(1, Math.round(w * ch / cw));
+    if (_fluidCanvasEl.width === w && _fluidCanvasEl.height === h) return;
+    _fluidCanvasEl.width = w;
+    _fluidCanvasEl.height = h;
+    _fluidLastDraw = 0;
+  }
+
   function _fluidInitCanvas() {
     if (_fluidCanvasEl && _fluidCanvasEl.isConnected) return;
     _fluidCanvasEl = document.getElementById('np-bg-fluid-canvas');
     if (!_fluidCanvasEl) { _fluidCtx = null; return; }
-    _fluidCanvasEl.width = FLUID_W;
-    _fluidCanvasEl.height = FLUID_H;
     _fluidCtx = _fluidCanvasEl.getContext('2d');
+    _fluidResize();
   }
 
   // 没有封面时用主题色兜底：无封面曲目也该有律动，而不是一片死背景
@@ -724,8 +871,8 @@ let _lyricLineEls = null;
   // ── 背景明/暗参数 ──────────────────────────────────────────────────
   // 这几层（scrim / mask / 流体 / grade）原先一律按暗色写死：全部压暗、明度压到中灰。
   // 亮色模式下那会是一整块深色板；而暗色模式下中灰底又偏亮。所以统一按主题取参数：
-  //   暗色：色团明度 0.20~0.34（深）、scrim 0.64 压得住、底实色极深；
-  //   亮色：色团明度 0.78~0.90 且低饱和（白底上的淡彩雾）、scrim 换白纱、底实色近白。
+  //   暗色：色团明度 0.24~0.44（和底色的明暗差拉得开，才看得出色团）、scrim 压得住；
+  //   亮色：色团明度 0.70~0.86 且低饱和（白底上的淡彩雾）、scrim 换白纱、底实色近白。
   function _bgIsDark() {
     return document.documentElement.getAttribute('data-theme') !== 'light';
   }
@@ -734,30 +881,34 @@ let _lyricLineEls = null;
     if (_bgIsDark()) {
       var lum = (_coverLum === null ? 0.5 : _coverLum);
       return {
-        fluidVHigh: 0.34, fluidVLow: 0.20, fluidSMin: 0.44, fluidSGain: 1.1, fluidAlpha: 0.40,
+        fluidVHigh: 0.44, fluidVLow: 0.24, fluidSMin: 0.44, fluidSGain: 1.1, fluidAlpha: 0.52,
         // 白底封面本身接近 230，固定 alpha 压不住 → 亮度越高压得越实
         scrimOpacity: 0.56 + lum * 0.34,
         maskMix: 0.55, maskAdd: 0,
         tintAlpha: 0.12,
         deepMix: 0.34, deepAdd: 0, deepAlphaA: 0.62, deepAlphaB: 0.90,
-        fluidBase: 0.14, fluidGain: 0.60,
+        fluidBase: 0.24, fluidGain: FLUID_BEAT_OPACITY_GAIN_DARK,
+        // 鼓点顶到满量程时色团颜色往哪儿推：暗色底上提明度才看得见
+        fluidBeatV: 0.16, fluidBeatS: 1.10,
         vigMid: 'rgb(176,176,184)', vigEdge: 'rgb(64,64,72)',
       };
     }
     var lumL = (_coverLum === null ? 0.5 : _coverLum);
     return {
-      fluidVHigh: 0.90, fluidVLow: 0.78, fluidSMin: 0.24, fluidSGain: 0.85, fluidAlpha: 0.48,
+      fluidVHigh: 0.86, fluidVLow: 0.70, fluidSMin: 0.24, fluidSGain: 0.85, fluidAlpha: 0.52,
       scrimOpacity: 0.60 + lumL * 0.24,
       maskMix: 0.30, maskAdd: 176,
       tintAlpha: 0.10,
       deepMix: 0.28, deepAdd: 180, deepAlphaA: 0.46, deepAlphaB: 0.70,
-      fluidBase: 0.26, fluidGain: 0.46,
+      fluidBase: 0.26, fluidGain: FLUID_BEAT_OPACITY_GAIN_LIGHT,
+      // 白底上提明度只会更白 → 改为提饱和（颜色在鼓点上变得更浓）
+      fluidBeatV: 0, fluidBeatS: 1.35,
       // 亮色下暗角不能压暗：它乘在白底上会直接变成灰雾，所以两端都接近白
       vigMid: 'rgb(248,248,250)', vigEdge: 'rgb(236,238,241)',
     };
   }
 
-  var _bgFluidAlpha = 0.4;
+  var _bgFluidAlpha = 0.52;
   var _coverLum = null;        // 封面平均亮度 0..1（scrim 厚度自适应用）
   var _bgVigMid = 'rgb(176,176,184)';
   var _bgVigEdge = 'rgb(64,64,72)';
@@ -802,16 +953,22 @@ let _lyricLineEls = null;
   function _refreshBgColors() {
     var p = _bgParams();
     var raw = (_fluidRaw && _fluidRaw.length) ? _fluidRaw : _defaultFluidPalette();
+    _fluidRgbPeak = [];   // 换了色就把峰值色一起重建，别留下上一首的尾巴
     _fluidPalette = raw.slice(0, 5).map(function (str, k) {
       var c = _parseRgb(str);
-      if (!c) return str;
+      if (!c) { _fluidRgbPeak[k] = null; return str; }
       var hv = _toHsv(c[0], c[1], c[2]);
       // 明度沿索引递减，色团之间才有深浅层次，不会糊成一坨
       var vv = p.fluidVHigh - (p.fluidVHigh - p.fluidVLow) * Math.min(k, 4) / 4;
       var ss = Math.min(0.92, Math.max(p.fluidSMin, hv[1] * p.fluidSGain));
       var out = _toRgb(hv[0], ss, vv);
+      // 鼓点顶到满量程时的颜色：只动明度/饱和度，色相不变（同一族色才不会"闪出别色"）
+      var pk = _toRgb(hv[0], Math.min(0.92, ss * (p.fluidBeatS || 1)),
+        Math.min(0.92, vv + (p.fluidBeatV || 0)));
+      _fluidRgbPeak[k] = pk;
       return 'rgb(' + out[0] + ',' + out[1] + ',' + out[2] + ')';
     });
+    _fluidRgb = _fluidPalette.map(function (str) { return _parseRgb(str); });
     for (var i = 0; i < _fluidBlobs.length; i++) {
       if (_fluidPalette[i]) _fluidBlobs[i].color = _fluidPalette[i];
     }
@@ -828,9 +985,9 @@ let _lyricLineEls = null;
     _refreshBgColors();
     // 固定的初始布局与相位（换歌只换颜色，不换构图，避免每次布局乱跳）
     var seeds = [
-      [0.22, 0.24, 0.62, 0.00], [0.80, 0.28, 0.58, 1.7],
-      [0.42, 0.82, 0.60, 3.1], [0.62, 0.52, 0.46, 4.4],
-      [0.10, 0.72, 0.42, 5.6]
+      [0.22, 0.24, 0.46, 0.00], [0.80, 0.28, 0.44, 1.7],
+      [0.42, 0.82, 0.44, 3.1], [0.62, 0.52, 0.36, 4.4],
+      [0.10, 0.72, 0.32, 5.6]
     ];
     for (var i = 0; i < _fluidPalette.length; i++) {
       var sd = seeds[i % seeds.length];
@@ -863,16 +1020,29 @@ let _lyricLineEls = null;
     _fluidPalette = null;
     _fluidRaw = null;
     _fluidBlobs = [];
-    if (_fluidCtx) _fluidCtx.clearRect(0, 0, FLUID_W, FLUID_H);
+    if (_fluidCtx) _fluidCtx.clearRect(0, 0, _fluidCanvasEl.width, _fluidCanvasEl.height);
   }
 
-  // energy: 0..1（低频相对强度）。AMLL 用 u_volume 缩放整体 UV，这里让半径跟着涨。
+  // energy: 0..1（低频相对强度，dB 域）。AMLL 用 u_volume 缩放整体 UV，
+  // 这里让色团在鼓点上同时"变大 + 变亮"：只涨半径的话软渐变边缘肉眼不可辨，
+  // 两者都画在同一张 canvas 里，不新增任何图层或样式失效。
   function _drawFluid(t, energy) {
     if (!_fluidCtx || !_fluidBlobs.length) return;
-    if (t - _fluidLastDraw < 33) return;          // 30Hz 足够，省 CPU
+    var push = Math.min(1, Math.max(0, energy || 0));
+    // 慢漂移按 30Hz 重绘就够；但鼓点变化必须立刻画，否则 33ms 的节流再叠到
+    // 已经补偿过的时刻上，落点又偏半帧。
+    var jumped = Math.abs(push - _fluidLastPush) > 0.03;
+    // 下限 10ms：鼓点循环和流体漂移循环都会调这里，同一帧里第二次进来就别重画了
+    if (t - _fluidLastDraw < (jumped ? 10 : 33)) return;
     _fluidLastDraw = t;
+    _fluidLastPush = push;
 
-    var w = FLUID_W, h = FLUID_H;
+    // 尺寸检查降到 2Hz，避免每帧读 clientWidth 触发布局
+    if (t - _fluidSizeAt > 500) {
+      _fluidSizeAt = t;
+      _fluidResize();                              // 全窗口尺寸变化后按新尺寸重铺
+    }
+    var w = _fluidCanvasEl.width, h = _fluidCanvasEl.height;
     var ctx = _fluidCtx;
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = 'source-over';
@@ -882,14 +1052,24 @@ let _lyricLineEls = null;
       var b = _fluidBlobs[i];
       var x = w * (b.x0 + Math.sin(s / 7.3 + b.p0) * 0.14 + Math.sin(s / 3.1 + b.p1) * 0.05);
       var y = h * (b.y0 + Math.cos(s / 8.9 + b.p1) * 0.13 + Math.sin(s / 4.2 + b.p2) * 0.05);
-      var r = Math.max(w, h) * b.r0 * (1 + Math.sin(s / 6.1 + b.p2) * 0.12 + energy * 0.22);
+      var r = Math.max(w, h) * b.r0 * (1 + Math.sin(s / 6.1 + b.p2) * 0.12 + push * FLUID_BEAT_GROW);
+      var col = b.color;
+      var rc = _fluidRgb && _fluidRgb[i], pc = _fluidRgbPeak[i];
+      if (push > 0.01 && rc && pc) {
+        col = 'rgb(' + Math.round(rc[0] + (pc[0] - rc[0]) * push) + ',' +
+                      Math.round(rc[1] + (pc[1] - rc[1]) * push) + ',' +
+                      Math.round(rc[2] + (pc[2] - rc[2]) * push) + ')';
+      }
       var g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, b.color);
-      g.addColorStop(0.55, b.color);
+      g.addColorStop(0, col);
+      g.addColorStop(0.68, col);
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.globalAlpha = _bgFluidAlpha;
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
+      // 只填色团的外接矩形：圆外的像素本来就是全透明，省掉大片空白区域的填充
+      var bx = Math.max(0, x - r), by = Math.max(0, y - r);
+      var bw = Math.min(w, x + r) - bx, bh = Math.min(h, y + r) - by;
+      if (bw > 0 && bh > 0) ctx.fillRect(bx, by, bw, bh);
     }
     ctx.globalAlpha = 1;
 
@@ -1075,6 +1255,8 @@ let _lyricLineEls = null;
 
   np.getPlaybackRate = function () { return _coverRate; };
   np.setPlaybackRate = function (rate) { return _applyPlaybackRate(rate); };
+  // 全窗口律动循环算出的鼓点包络（0..1，已按输出延迟对齐），Logo 彩蛋直接消费
+  np.getBeatPulse = function () { return _beatPulse; };
   np.isLiked = function () { return !!_isLiked; };
 
   function _initCoverRateControl() {
@@ -1154,7 +1336,7 @@ let _lyricLineEls = null;
         var r = els.btnMore.getBoundingClientRect();
         els.btnMore.setAttribute('aria-expanded', 'true');
         App.contextMenu.showNowPlaying(
-          { left: r.left, right: r.right, top: r.top, bottom: r.bottom }, track);
+          { left: r.left, right: r.right, top: r.top, bottom: r.bottom }, track, els.btnMore);
       });
       document.addEventListener('context-menu-closed', function () {
         els.btnMore.setAttribute('aria-expanded', 'false');
@@ -1337,29 +1519,26 @@ let _lyricLineEls = null;
       });
     }
     if (els.lyricsFontSizeSlider) {
+      // 拖动过程只改本地预览，松手才落盘——和设置页均衡器滑块一个范式，
+      // 避免每帧一次 save_settings + 广播回灌。
       els.lyricsFontSizeSlider.addEventListener('input', function () {
-        var val = parseInt(els.lyricsFontSizeSlider.value, 10);
-        lyricsFontSize = val;
-        _syncFontSizeSlider();
-        if (els.lyricsFontSizeValue) els.lyricsFontSizeValue.textContent = val + 'px';
-        _applyLyricsLayout();
-        App.utils.call('save_settings', JSON.stringify({ lyrics_font_size: val }));
+        np.refreshLyricsFontSize(els.lyricsFontSizeSlider.value);
+      });
+      els.lyricsFontSizeSlider.addEventListener('change', function () {
+        App.utils.call('save_settings', JSON.stringify({ lyrics_font_size: lyricsFontSize }));
       });
     }
     if (els.lyricsBlurToggle) {
       els.lyricsBlurToggle.addEventListener('change', function () {
         var enabled = els.lyricsBlurToggle.checked;
-        progressiveBlurEnabled = enabled;
-        var wrap = document.getElementById('np-lyrics-wrap');
-        if (wrap) wrap.classList.toggle('progressive-blur', enabled);
+        np.refreshProgressiveBlur(enabled);
         App.utils.call('save_settings', JSON.stringify({ lyrics_progressive_blur: enabled }));
       });
     }
     if (els.lyricsCenterToggle) {
       els.lyricsCenterToggle.addEventListener('change', function () {
         var enabled = els.lyricsCenterToggle.checked;
-        lyricsCentered = enabled;
-        _applyLyricsLayout();
+        np.refreshLyricsCenter(enabled);
         App.utils.call('save_settings', JSON.stringify({ lyrics_center: enabled }));
       });
     }
@@ -1373,7 +1552,6 @@ let _lyricLineEls = null;
         }
       });
     }
-
     if (els.lyricsSource) {
       els.lyricsSource.addEventListener('click', function (e) {
         if (e.target.closest('.np-lyrics-source-option')) return;
@@ -1996,6 +2174,10 @@ let _lyricLineEls = null;
 
     _updateLyricsToggleVisibility();
     _updateLyricsSourceBadge();
+
+    // 刚生成的 DOM 没有内联 filter；开着模糊就先按当前行补一次，
+    // 别等第一次 position_changed（暂停在 0 秒时它不会来）。
+    if (progressiveBlurEnabled) _applyProgressiveBlurToLines(lastLyricsIdx);
 
     if (lyricsData.length > 0 && _lastKnownPositionMs > 0) {
       _updateLyrics(_lastKnownPositionMs);
@@ -2769,12 +2951,7 @@ let _lyricLineEls = null;
     _miniLrcWasVisible = true;
     if (lyricsData.length === 0) return;
     var pos = _lastKnownPositionMs - lyricsTimeOffset;
-    var idx = -1;
-    for (var i = 0; i < lyricsData.length; i++) {
-      if (pos >= lyricsData[i].time) idx = i; else break;
-    }
-    if (idx < 0) idx = 0;
-    _updateMiniLyric(pos, idx);
+    _updateMiniLyric(pos, _findLyricIndex(pos));
   }
 
   // 底栏的间奏判定：区间一直延到下一句真正开始（nextStart）为止，
@@ -2901,12 +3078,40 @@ let _lyricLineEls = null;
     if (els.miniProgressInline) els.miniProgressInline.classList.add('lrc-mode');
   }
 
+  // 模糊量按字号比例给（em），换字号观感不变。远处行只做"轻失焦"，不倒向
+  // 6px 那种整片灰糊——层级主要还是交给既有的 opacity/颜色（.active/.past），
+  // 模糊只负责一点点景深。当前行与相邻行必须保持可读。
+  var BLUR_EM_STEPS = [0, 0.03, 0.06, 0.09, 0.12];
   function _blurForDistance(d) {
-    if (d <= 0) return 0;
-    if (d === 1) return 1.5;
-    if (d === 2) return 3;
-    if (d === 3) return 4.5;
-    return 6;
+    var step = BLUR_EM_STEPS[Math.min(d, BLUR_EM_STEPS.length - 1)] || 0;
+    return Math.round(step * (lyricsFontSize || 16) * 100) / 100;
+  }
+
+  // 渐进模糊要围绕"当前行"算半径。lastLyricsIdx 只在逐帧推进里更新，暂停/刚渲染时可能是 -1，
+  // 所以退一步以 DOM 上的 .active 行为准。
+  function _domActiveLineIndex(lines) {
+    lines = lines || _getLyricLineEls();
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].classList.contains('active')) return i;
+    }
+    return -1;
+  }
+
+  // 关掉开关时把之前写上去的内联模糊清干净。行元素会随滚动/切歌复用，
+  // 残留的 blur(Npx) 会让已过期的行一直糊着。
+  function _clearLyricLineBlur(lines) {
+    lines = lines || _getLyricLineEls();
+    for (var j = 0; j < lines.length; j++) {
+      if (lines[j]._blurPx === null && !lines[j].style.filter) continue;
+      lines[j]._blurPx = null;
+      lines[j].style.filter = '';
+    }
+  }
+
+  // 半径按字号算，字号一变就必须让缓存全部失效，否则行上还是旧半径
+  function _resetLyricBlurCache(lines) {
+    lines = lines || _getLyricLineEls();
+    for (var j = 0; j < lines.length; j++) lines[j]._blurPx = null;
   }
 
   // 词级 active/past 的判定每帧都要跑一次（updatePosition 是逐帧的）。
@@ -2927,28 +3132,34 @@ let _lyricLineEls = null;
     }
     return words;
   }
-  function _applyProgressiveBlurToLines(activeIdx) {
+  // 渐进模糊的唯一计算处：curIdx 无效时回退到 DOM 上的当前行，再兜底到第一行。
+  function _applyProgressiveBlurToLines(curIdx) {
     if (!progressiveBlurEnabled) return;
     var lines = _getLyricLineEls();
+    if (curIdx < 0) curIdx = _domActiveLineIndex(lines);
+    if (curIdx < 0) curIdx = 0;
     for (var j = 0; j < lines.length; j++) {
-      var blurPx = _blurForDistance(Math.abs(j - activeIdx));
+      var blurPx = _blurForDistance(Math.abs(j - curIdx));
       if (lines[j]._blurPx === blurPx) continue;
       lines[j]._blurPx = blurPx;
       lines[j].style.filter = blurPx > 0 ? 'blur(' + blurPx + 'px)' : '';
     }
   }
 
+  // 渐进模糊的唯一入口：状态、wrap class、行内 filter 一起改。
+  // 设置页 onChange、正在播放弹层开关、settings_changed 广播都只调它。
+  // 只切 class 是不够的：class 仅让 CSS 清掉静态歌词行的模糊，真正的半径靠行内 filter。
   np.refreshProgressiveBlur = function (enabled) {
     progressiveBlurEnabled = !!enabled;
     var wrap = document.getElementById('np-lyrics-wrap');
     if (wrap) wrap.classList.toggle('progressive-blur', progressiveBlurEnabled);
+    var lines = _getLyricLineEls();
     if (!progressiveBlurEnabled) {
-      var lines = _getLyricLineEls();
-      for (var j = 0; j < lines.length; j++) {
-        lines[j].style.filter = '';
-        lines[j]._blurPx = null;
-      }
-    } else if (lastLyricsIdx >= 0) {
+      _clearLyricLineBlur(lines);
+    } else {
+      // 先作废缓存再算：开关来回拨时上次的半径可能正好等于目标值，
+      // 缓存短路会让这一轮一行都不写。
+      _resetLyricBlurCache(lines);
       _applyProgressiveBlurToLines(lastLyricsIdx);
     }
     if (els.lyricsBlurToggle) els.lyricsBlurToggle.checked = progressiveBlurEnabled;
@@ -2965,6 +3176,12 @@ let _lyricLineEls = null;
     _applyLyricsLayout();
     if (els.lyricsFontSizeSlider) els.lyricsFontSizeSlider.value = lyricsFontSize;
     if (els.lyricsFontSizeValue) els.lyricsFontSizeValue.textContent = lyricsFontSize + 'px';
+    _syncFontSizeSlider();
+    // 模糊半径按字号比例算，字号变了要重写一遍
+    if (progressiveBlurEnabled) {
+      _resetLyricBlurCache();
+      _applyProgressiveBlurToLines(lastLyricsIdx);
+    }
   };
 
   np.refreshLyricsFont = function (font, jpFont) {
@@ -3264,20 +3481,27 @@ let _lyricLineEls = null;
     _interludeScrollTimer = setTimeout(run, 240);
   }
 
+  function _findLyricIndex(posMs) {
+    var lo = 0;
+    var hi = lyricsData.length - 1;
+    var idx = -1;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (lyricsData[mid].time <= posMs) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return idx < 0 ? 0 : idx;
+  }
+
   function _updateLyrics(posMs) {
     if (lyricsData.length === 0 || !els.lyricsWrap) return;
 
     var adjustedPos = posMs - lyricsTimeOffset;
-
-    var idx = -1;
-    for (var i = 0; i < lyricsData.length; i++) {
-      if (adjustedPos >= lyricsData[i].time) {
-        idx = i;
-      } else {
-        break;
-      }
-    }
-    if (idx < 0) idx = 0;
+    var idx = _findLyricIndex(adjustedPos);
 
     _updateMiniLyric(adjustedPos, idx);
 
@@ -3438,7 +3662,8 @@ let _lyricLineEls = null;
 np.updatePosition = function (ms) {
 _beatUpdatePosition(ms);
 _lastKnownPositionMs = ms;
-if (isSeeking || !duration) return;
+// 隐藏窗口没有可见进度/歌词；保留最新位置，回前台由状态对齐或下一帧补齐。
+if (document.hidden || isSeeking || !duration) return;
 var clampedMs = Math.max(0, Math.min(ms, duration));
 const pct = Math.max(0, Math.min(1, clampedMs / duration));
 els.barFill.style.width = (pct * 100) + '%';
@@ -4185,6 +4410,405 @@ if (_videoBg) _videoBg.updatePosition(clampedMs);
     els.btnMoreDropdown.classList.remove('active');
   }
 
+  // ── Logo 彩蛋 ────────────────────────────────────────────────────────
+  // 点击标题栏 Logo：进入全窗口视图，隐藏页面内所有控件，背景换成专辑封面加一点模糊，
+  // 中央是真实品牌 SVG。外圈频谱和按拍回缩照搬 osu! 的开源实现（ppy/osu，MIT）：
+  // OsuLogo.cs、LogoVisualisation.cs。鼓点包络直接读全窗口律动循环算好的
+  // _beatPulse（已按输出延迟对齐），所以"看到的跳"和"听到的鼓点"在同一时刻。
+  // 点画面任意处或 Esc 退出。
+  var EGG_ENTER_MS = 520;                        // 从标题栏 Logo 长到中央圆盘的时长
+  // osu 的设计空间是 1366×768：标志贴图 1024px 按 2× 存储，显示为 512px；
+  // 贴图里含阴影，可见圆盘边在 SCALE_ADJUST(0.94) 处，即 481px ≈ 窗口高度的 62.6%
+  var EGG_LOGO_RATIO = 0.94 * 512 / 768;
+  var EGG_VIS_BARS = 200;                        // osu LogoVisualisation: bars_per_visualiser
+  var EGG_VIS_ROUNDS = 5;                        // osu: visualiser_rounds
+  var EGG_VIS_BAR_LENGTH = 600 / (512 * 0.94);   // osu: bar_length（600 设计像素）/ 可见圆盘直径
+  var EGG_VIS_UPDATE_MS = 50;                    // osu: time_between_updates
+  var EGG_VIS_INDEX_CHANGE = 5;                  // osu: index_change
+  var EGG_VIS_DECAY = 0.0024;                    // osu: decay_per_millisecond
+  var EGG_VIS_DEAD_ZONE = 1 / 600;               // osu: amplitude_dead_zone
+  // osu 读的是 BASS FFT512 的线性幅度（满幅正弦 ≈ 1.0）；WebAudio 的 AnalyserNode
+  // 把满幅正弦读成 −13.56 dB（0.21），乘回 4.76 才是同一把尺子
+  var EGG_AMP_GAIN = 4.76;
+
+  var _eggActive = false;
+  var _eggForcedFullscreen = false;
+  var _eggWasCollapsed = false;
+  var _eggRafId = 0;
+  var _eggStageEl = null;
+  var _eggCanvasEl = null;
+  var _eggCtx = null;
+  var _eggDiscEl = null;
+  var _eggArtEl = null;
+  var _eggRippleEl = null;
+  var _eggBackdropEl = null;
+  var _eggDiaMove = null;       // 盘内菱形线纹浮动组（osu 三角形上升的品牌版）
+  var _eggCoverId = '';         // 背景当前铺的封面所属曲目
+  var _eggLogoSvg = { light: '', dark: '' };   // 品牌 SVG 缓存（浅色 / 暗色）
+  var _eggVis = null;           // 频谱条振幅（osu frequencyAmplitudes）
+  var _eggVisOffset = 0;        // 采样旋转偏移（osu indexOffset）
+  var _eggVisAcc = 0;
+  var _eggSpec = null;          // 线性频点读数（dB），按 analyser 的频点数分配
+  var _eggBeat = 0;
+  var _eggDiaAcc = 0;           // 菱形线纹上浮累计位移（viewBox 单位）
+  var _eggEnterAt = 0;
+  var _eggLastT = 0;
+  var _eggSrcRect = null;       // 标题栏 Logo 的屏幕矩形：入场从这里长出来
+  var _eggSrcOffset = null;     // 舞台中心到 Logo 中心的偏移（只取一次）
+
+  np.toggleLogoEgg = function (srcEl) {
+    if (_eggActive) _stopLogoEgg();
+    else _startLogoEgg(srcEl);
+  };
+
+  np.isLogoEggActive = function () { return _eggActive; };
+
+  function _startLogoEgg(srcEl) {
+    var pane = document.getElementById('now-playing-pane');
+    var stage = document.getElementById('np-osu-stage');
+    if (!pane || !stage || _eggActive) return;
+    // 新手引导期间主界面（含正在播放面板）没有参与布局，别在这里进一个空画面
+    if (document.body.classList.contains('onboarding-active')) return;
+
+    _eggSrcRect = null;
+    if (srcEl && srcEl.getBoundingClientRect) {
+      var r = srcEl.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        _eggSrcRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+      }
+    }
+    _eggSrcOffset = null;
+
+    if (pane.classList.contains('theater')) _exitTheater();
+
+    // 收起态的侧栏先摊开，否则进入全窗口后整块面板仍是 translateX(100%)
+    _eggWasCollapsed = pane.classList.contains('collapsed');
+    if (_eggWasCollapsed) pane.classList.remove('collapsed');
+
+    _eggActive = true;
+    _eggForcedFullscreen = !pane.classList.contains('fullscreen');
+    if (_eggForcedFullscreen) _toggleFullscreen();
+    // 视频背景 / 亚克力模式下律动循环本来会自己停，这里显式拉起（彩蛋要读包络）
+    _startBeatLoop();
+
+    pane.classList.add('np-osu');
+    stage.hidden = false;
+    stage.style.setProperty('--egg-in', '0');
+
+    _eggStageEl = stage;
+    _eggCanvasEl = document.getElementById('np-osu-ring');
+    _eggCtx = _eggCanvasEl ? _eggCanvasEl.getContext('2d') : null;
+    _eggDiscEl = document.getElementById('np-osu-logo');
+    _eggArtEl = document.getElementById('np-osu-art');
+    _eggRippleEl = document.getElementById('np-osu-ripple');
+    _eggBackdropEl = document.getElementById('np-osu-backdrop');
+    _eggInjectLogo();
+    _eggSyncCover();
+
+    if (!_eggVis) _eggVis = new Float32Array(EGG_VIS_BARS);
+    else _eggVis.fill(0);
+    _eggVisOffset = 0;
+    _eggVisAcc = 0;
+    _eggBeat = 0;
+    _eggDiaAcc = 0;
+    _eggLastT = 0;
+    _eggEnterAt = performance.now();
+
+    stage.addEventListener('click', _eggOnStageClick);
+    document.addEventListener('keydown', _eggOnKeyDown, true);
+    _eggRafId = requestAnimationFrame(_eggTick);
+  }
+
+  function _stopLogoEgg() {
+    if (!_eggActive) return;
+    _eggActive = false;
+    if (_eggRafId) {
+      cancelAnimationFrame(_eggRafId);
+      _eggRafId = 0;
+    }
+
+    var pane = document.getElementById('now-playing-pane');
+    var stage = _eggStageEl;
+
+    if (stage) {
+      stage.hidden = true;
+      stage.removeEventListener('click', _eggOnStageClick);
+      stage.style.removeProperty('--egg-in');
+    }
+    document.removeEventListener('keydown', _eggOnKeyDown, true);
+
+    if (pane) pane.classList.remove('np-osu');
+
+    if (_eggCanvasEl && _eggCtx) {
+      _eggCtx.setTransform(1, 0, 0, 1, 0, 0);
+      _eggCtx.clearRect(0, 0, _eggCanvasEl.width, _eggCanvasEl.height);
+      _eggCanvasEl.style.transform = '';
+    }
+    if (_eggDiscEl) _eggDiscEl.style.transform = '';
+    if (_eggRippleEl) {
+      _eggRippleEl.style.transform = '';
+      _eggRippleEl.style.opacity = '0';
+    }
+
+    var restoreCollapsed = _eggWasCollapsed;
+    var wasForced = _eggForcedFullscreen;
+    _eggForcedFullscreen = false;
+    _eggWasCollapsed = false;
+    _eggSrcRect = null;
+    _eggSrcOffset = null;
+    _eggDiscEl = null;
+    _eggArtEl = null;
+    _eggDiaMove = null;
+    _eggRippleEl = null;
+    _eggBackdropEl = null;
+    _eggCanvasEl = null;
+    _eggCtx = null;
+    _eggStageEl = null;
+
+    if (wasForced && pane && pane.classList.contains('fullscreen')) _toggleFullscreen();
+    if (restoreCollapsed && pane) pane.classList.add('collapsed');
+  }
+
+  function _eggOnStageClick(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    _stopLogoEgg();
+  }
+
+  function _eggOnKeyDown(e) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    _stopLogoEgg();
+  }
+
+  // 同一份 SVG 会同时出现在标题栏和彩蛋里：重复 id 会让 url(#...) 解析到对方的副本，
+  // 渐变/蒙版在跨 SVG 引用时失效（圆盘变成白底）。注入前把 id 全部加上前缀。
+  function _eggScopeSvgIds(svg) {
+    return svg
+      .replace(/\bid="([^"]+)"/g, 'id="np-osu-$1"')
+      .replace(/url\(#([^)]+)\)/g, 'url(#np-osu-$1)');
+  }
+
+  // 盘面红色区域上那层菱形线纹就是 osu 三角形背景的品牌版：抽出来裁剪进圆盘，
+  // 上下两份拼接成无缝循环，_eggTick 里推着整组缓缓上浮。块塞回原 z 序（音符之下）。
+  function _eggWrapDiamonds(svg) {
+    var paths = svg.match(/<path id="np-osu-菱形线纹"[^>]*\/>/g);
+    if (!paths) return svg;
+    // 圆盘边在 53.65..1019.35，即圆心 536.5、半径 482.85；视窗高 1073 作为循环周期
+    var block = '<clipPath id="np-osu-dia-clip"><circle cx="536.5" cy="536.5" r="482.85" /></clipPath>'
+      + '<g clip-path="url(#np-osu-dia-clip)"><g class="np-osu-dia-move">'
+      + paths.join('') + '<g transform="translate(0,1073)">' + paths.join('') + '</g>'
+      + '</g></g>';
+    var first = true;
+    return svg.replace(/<path id="np-osu-菱形线纹"[^>]*\/>/g, function (m) {
+      if (first) { first = false; return block; }
+      return '';
+    });
+  }
+
+  // 真正的品牌 SVG：和标题栏用同一份资源（浅色 / 暗色各一份），注入后由 CSS 铺满
+  function _eggInjectLogo() {
+    var el = _eggArtEl;
+    if (!el) return;
+    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    var key = isDark ? 'dark' : 'light';
+    if (_eggLogoSvg[key]) {
+      el.innerHTML = _eggLogoSvg[key];
+      _eggDiaMove = el.querySelector('.np-osu-dia-move');
+      return;
+    }
+    fetch(isDark ? 'logo-dark.svg' : 'logo.svg')
+      .then(function (res) { return res.text(); })
+      .then(function (svg) {
+        _eggLogoSvg[key] = _eggWrapDiamonds(_eggScopeSvgIds(svg));
+        if (_eggActive && _eggArtEl) {
+          _eggArtEl.innerHTML = _eggLogoSvg[key];
+          _eggDiaMove = _eggArtEl.querySelector('.np-osu-dia-move');
+        }
+      })
+      .catch(function () { });
+  }
+
+  // 背景只铺当前曲目的专辑封面（模糊交给 CSS），全窗口视图的流体层在彩蛋期间整个撤掉
+  function _eggSyncCover() {
+    var el = _eggBackdropEl;
+    if (!el) return;
+    var track = App.state && App.state.currentTrack;
+    var id = (track && track.has_cover) ? track.id : '';
+    if (id === _eggCoverId) return;
+    _eggCoverId = id;
+    if (id && window.coverUrl) el.style.setProperty('--egg-cover', 'url("' + window.coverUrl(id, 800) + '")');
+    else el.style.removeProperty('--egg-cover');
+  }
+
+  // 圆盘尺寸与 CSS 的 62.67vmin 保持一致（osu 主菜单初始态的可见圆盘占比）
+  function _eggDiscSize(w, h) {
+    return Math.min(w, h) * EGG_LOGO_RATIO;
+  }
+
+  // 照搬 osu LogoVisualisation：每 50ms 把频谱按 indexOffset 旋转着取最大值，
+  // 每帧按 decay_per_millisecond 衰减。旋转让整圈频谱缓慢转起来，而不是定死。
+  function _eggUpdateVisualisation(playing, dt) {
+    var engine = App.audioEngine;
+    var analyser = engine && engine._analyser;
+    var usable = !!(playing && analyser && _eggVis);
+
+    _eggVisAcc += dt;
+    if (_eggVisAcc > EGG_VIS_UPDATE_MS * 4) _eggVisAcc = EGG_VIS_UPDATE_MS * 4;
+    while (_eggVisAcc >= EGG_VIS_UPDATE_MS) {
+      _eggVisAcc -= EGG_VIS_UPDATE_MS;
+      if (usable) {
+        // osu 直接读 FFT512 的前 200 个线性频点（BASS），这里同样是 256 个线性频点；
+        // 读 dB 而不是 byte：byte 在 −30 dB 就顶死，线性幅度全被压成 1.0
+        var bins = analyser.frequencyBinCount;
+        if (!_eggSpec || _eggSpec.length !== bins) _eggSpec = new Float32Array(bins);
+        analyser.getFloatFrequencyData(_eggSpec);
+        for (var i = 0; i < EGG_VIS_BARS; i++) {
+          var db = _eggSpec[(i + _eggVisOffset) % EGG_VIS_BARS];
+          var target = db > -160 ? Math.pow(10, db / 20) * EGG_AMP_GAIN : 0;
+          // osu 只负责抬升，下降交给每帧衰减
+          if (target > _eggVis[i]) _eggVis[i] = target;
+        }
+      }
+      _eggVisOffset = (_eggVisOffset + EGG_VIS_INDEX_CHANGE) % EGG_VIS_BARS;
+    }
+
+    var decay = dt * EGG_VIS_DECAY;
+    for (var j = 0; j < EGG_VIS_BARS; j++) {
+      _eggVis[j] -= decay * (_eggVis[j] + 0.03);
+      if (_eggVis[j] < 0) _eggVis[j] = 0;
+    }
+  }
+
+  function _eggTick(now) {
+    _eggRafId = 0;
+    var pane = document.getElementById('now-playing-pane');
+    var stage = _eggStageEl;
+    var canvas = _eggCanvasEl;
+    var ctx = _eggCtx;
+    if (!_eggActive || !pane || !stage ||
+        !pane.classList.contains('np-osu') ||
+        !pane.classList.contains('fullscreen')) {
+      _stopLogoEgg();
+      return;
+    }
+    if (!canvas || !ctx) {
+      _eggRafId = requestAnimationFrame(_eggTick);
+      return;
+    }
+
+    var w = stage.clientWidth;
+    var h = stage.clientHeight;
+    if (!w || !h) {
+      _eggRafId = requestAnimationFrame(_eggTick);
+      return;
+    }
+
+    var dt = _eggLastT ? Math.min(64, now - _eggLastT) : 16.7;
+    if (dt < 1) dt = 1;
+    _eggLastT = now;
+
+    var progress = Math.min(1, (now - _eggEnterAt) / EGG_ENTER_MS);
+    var ease = 1 - Math.pow(1 - progress, 3);
+
+    var st = App.state.playbackState;
+    var playing = st === 'playing' || st === 'loading';
+
+    // 鼓点包络直接用全窗口律动循环的读数（已按输出延迟对齐）
+    var pulse = 0;
+    if (playing && np.getBeatPulse) pulse = np.getBeatPulse() || 0;
+    _eggBeat += (pulse - _eggBeat) * (1 - Math.exp(-dt / (pulse > _eggBeat ? 18 : 170)));
+
+    _eggSyncCover();
+    _eggUpdateVisualisation(playing, dt);
+
+    // osu OsuLogo：beat 容器 ×0.98、振幅容器最多 ×0.976，叠加约 4.4% 的按拍回缩
+    var scale = 1 - _eggBeat * 0.044;
+
+    var discSize = _eggDiscSize(w, h);
+    if (_eggDiscEl) {
+      // 入场：从标题栏 Logo 的位置和尺寸长到正中央，与按拍回缩叠加
+      if (_eggSrcRect && !_eggSrcOffset) {
+        _eggSrcOffset = {
+          x: _eggSrcRect.left + _eggSrcRect.width / 2 - w / 2,
+          y: _eggSrcRect.top + _eggSrcRect.height / 2 - h / 2
+        };
+      }
+      var fromScale = _eggSrcRect ? Math.max(0.03, _eggSrcRect.width / discSize) : 0.35;
+      var s = fromScale + (scale - fromScale) * ease;
+      var dx = _eggSrcOffset ? _eggSrcOffset.x * (1 - ease) : 0;
+      var dy = _eggSrcOffset ? _eggSrcOffset.y * (1 - ease) : 0;
+      _eggDiscEl.style.transform = 'translate3d(' + dx.toFixed(2) + 'px,'
+        + dy.toFixed(2) + 'px,0) scale(' + s.toFixed(4) + ')';
+    }
+    // 涟漪是 logo 的子元素，入场/按拍回缩由父级带；这里只叠它自己的放大与淡出
+    if (_eggRippleEl) {
+      _eggRippleEl.style.transform = 'scale(' + (1 + _eggBeat * 0.04).toFixed(4) + ')';
+      _eggRippleEl.style.opacity = (0.15 * _eggBeat * ease).toFixed(3);
+    }
+    // 盘内菱形线纹上浮：慢速漂，鼓点越密浮得越快；循环周期是视窗高 1073
+    if (_eggDiaMove) {
+      _eggDiaAcc += (0.020 + 0.030 * _eggBeat) * dt;
+      if (_eggDiaAcc >= 1073) _eggDiaAcc -= 1073;
+      _eggDiaMove.setAttribute('transform', 'translate(0,' + (-_eggDiaAcc).toFixed(2) + ')');
+    }
+    stage.style.setProperty('--egg-in', ease.toFixed(3));
+    // osu 的 visualiser 挂在 logo 容器里，会跟着按拍回缩一起缩
+    if (canvas) canvas.style.transform = 'scale(' + scale.toFixed(4) + ')';
+
+    _eggDrawVisualisation(ctx, canvas, w, h, ease, discSize);
+    _eggRafId = requestAnimationFrame(_eggTick);
+  }
+
+  // 照搬 osu LogoVisualisation 的绘制：200 根条 × 5 重叠轮，白色 additive。
+  // 每轮整体旋转 72°，这就是 osu 主菜单那圈五重对称的长条频谱。
+  function _eggDrawVisualisation(ctx, canvas, w, h, fade, discSize) {
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var cw = Math.round(w * dpr);
+    var ch = Math.round(h * dpr);
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    var radius = discSize / 2;
+    var maxLen = discSize * EGG_VIS_BAR_LENGTH;
+    var barWidth = discSize * Math.sin(Math.PI / EGG_VIS_BARS);
+    var step = Math.PI * 2 / EGG_VIS_BARS;
+
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    // osu 用 additive 混合：五轮重叠处自然叠亮
+    ctx.globalCompositeOperation = 'lighter';
+    // osu 是白色 0.2 × visualizer alpha 0.5；鼓点时按 kiai 的倍率提亮
+    ctx.fillStyle = 'rgba(255,255,255,' + ((0.1 + 0.08 * _eggBeat) * fade).toFixed(3) + ')';
+
+    for (var r = 0; r < EGG_VIS_ROUNDS; r++) {
+      var round = r * (Math.PI * 2 / EGG_VIS_ROUNDS);
+      ctx.beginPath();
+      for (var i = 0; i < EGG_VIS_BARS; i++) {
+        var amp = _eggVis ? _eggVis[i] : 0;
+        if (amp < EGG_VIS_DEAD_ZONE) continue;
+        var angle = i * step + round;
+        var cos = Math.cos(angle);
+        var sin = Math.sin(angle);
+        var outer = radius + maxLen * amp;
+        var tx = -sin * barWidth / 2;
+        var ty = cos * barWidth / 2;
+        ctx.moveTo(cos * radius - tx, sin * radius - ty);
+        ctx.lineTo(cos * radius + tx, sin * radius + ty);
+        ctx.lineTo(cos * outer + tx, sin * outer + ty);
+        ctx.lineTo(cos * outer - tx, sin * outer - ty);
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function _toggleFullscreen() {
     const pane = document.getElementById('now-playing-pane');
     if (!pane) return;
@@ -4207,6 +4831,7 @@ if (_videoBg) _videoBg.updatePosition(clampedMs);
     if (enteringFullscreen) {
       _applyContentModePanels(true);
       _startBeatLoop();
+      _startFluidLoop();   // 流体漂移是独立 rAF，退出全窗口时它会自己停；重进必须一起拉起
       requestAnimationFrame(function () {
         _applyContentModePanels(true);
       });
@@ -4252,6 +4877,7 @@ if (_videoBg) _videoBg.updatePosition(clampedMs);
         document.body.classList.add('np-fullscreen');
         _applyContentModePanels(true);
         _startBeatLoop();
+        _startFluidLoop();
       }
       pane.classList.add('theater');
       _startTheaterIdleTimer();
@@ -4456,6 +5082,7 @@ if (_videoBg) _videoBg.onFullscreenChange();
 
         _applyContentModePanels(true);
         _startBeatLoop();
+        _startFluidLoop();
         if (_videoBg) _videoBg.onFullscreenChange();
         requestAnimationFrame(function () {
           _applyContentModePanels(true);

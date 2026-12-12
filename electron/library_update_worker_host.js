@@ -4,6 +4,7 @@ const { Worker } = require('worker_threads');
 const path = require('path');
 
 let nextRequestId = 1;
+const IDLE_WORKER_TIMEOUT_MS = 30_000;
 
 // Dedicated host for remote library updates. It is intentionally separate from
 // LibraryWorkerHost so a remote sync can never queue behind a local scan.
@@ -14,9 +15,32 @@ class LibraryUpdateWorkerHost {
     this._worker = null;
     this._pending = new Map();
     this._closed = false;
+    this._idleTimer = null;
+  }
+
+  _cancelIdleShutdown() {
+    if (this._idleTimer) {
+      clearTimeout(this._idleTimer);
+      this._idleTimer = null;
+    }
+  }
+
+  // 远端同步是低频操作：空闲后直接结束工作线程，释放它自带的 V8 堆与数据库连接
+  _scheduleIdleShutdown() {
+    this._cancelIdleShutdown();
+    if (!this._worker || this._pending.size || this._closed) return;
+    this._idleTimer = setTimeout(() => {
+      this._idleTimer = null;
+      if (!this._pending.size && this._worker && !this._closed) {
+        try { this._worker.terminate(); } catch { }
+        this._worker = null;
+      }
+    }, IDLE_WORKER_TIMEOUT_MS);
+    if (this._idleTimer.unref) this._idleTimer.unref();
   }
 
   _spawn() {
+    this._cancelIdleShutdown();
     const worker = new Worker(path.join(__dirname, 'library_update_worker.js'), {
       workerData: {
         dataDir: this._settings.dataDir,
@@ -40,6 +64,7 @@ class LibraryUpdateWorkerHost {
         if (msg.name) error.name = msg.name;
         pending.reject(error);
       }
+      this._scheduleIdleShutdown();
     });
     const fail = (error) => {
       for (const pending of this._pending.values()) pending.reject(error);
@@ -59,6 +84,7 @@ class LibraryUpdateWorkerHost {
   request(type, config, options = {}) {
     if (this._closed) return Promise.reject(new Error('library update worker closed'));
     if (!this._worker) this._spawn();
+    this._cancelIdleShutdown();
     const id = nextRequestId++;
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject });
@@ -74,6 +100,7 @@ class LibraryUpdateWorkerHost {
   stop() {
     if (this._closed) return;
     this._closed = true;
+    this._cancelIdleShutdown();
     const error = new Error('library update worker stopped');
     for (const pending of this._pending.values()) pending.reject(error);
     this._pending.clear();

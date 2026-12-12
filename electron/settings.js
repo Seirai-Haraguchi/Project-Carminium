@@ -42,6 +42,9 @@ const DEFAULTS = {
   color_spec: '2021',
   monet_source: 'album_cover',
   language: 'zh-CN',
+  // 显示名称：'project' = Project Carminium，'zh' = 茜草音乐。
+  // 只影响显示用的字符串，不改内部 app 名（userData 路径依赖它）。
+  app_display_name: 'project',
   smtc_lyrics: false,
 
   taskbar_thumb_controls: true,
@@ -64,6 +67,18 @@ const DEFAULTS = {
   taskbar_lyrics_word_by_word: true,
   taskbar_lyrics_double_line: true,
   taskbar_lyrics_show_translation: true,
+  // 桌面歌词：独立置顶悬浮窗（electron/desktop_lyrics.js + web/desktop_lyrics.*）
+  desktop_lyrics: false,
+  desktop_lyrics_font_size: 40,
+  desktop_lyrics_align: 'left',
+  desktop_lyrics_double_line: true,
+  desktop_lyrics_show_translation: true,
+  desktop_lyrics_word_by_word: true,
+  desktop_lyrics_opacity: 100,
+  desktop_lyrics_locked: false,
+  desktop_lyrics_width: 900,
+  // { x, y, width, height }（DIP）；由拖动/字号变化后自动落盘。
+  desktop_lyrics_bounds: null,
   artist_separators: ';',
   album_smart_grouping: true,
   tag_editor_path: '',
@@ -91,8 +106,6 @@ const DEFAULTS = {
   volume_normalization: false,
   volume_normalization_target: '-14',
   onboarding_complete: false,
-
-  memory_optimization: 'normal',
 
   // 多声道空间化（只在 >2 声道素材上生效；立体声/单声道一律旁路）
   spatial_audio: true,

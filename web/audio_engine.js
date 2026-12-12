@@ -18,6 +18,8 @@
   var WASH_NEUTRAL = { lowpass: 19500, highpass: 22, threshold: 0, ratio: 1.0, makeup: 1.0 };
   var WASH_OUT_DEEP = { lowpass: 1050, highpass: 190, threshold: -30, ratio: 4.5, makeup: 3.4 };
   var WASH_IN_START = { lowpass: 1500, highpass: 150, threshold: -24, ratio: 3.0, makeup: 3.1 };
+  var MAX_PENDING_PCM_BYTES = 4 * 1024 * 1024;
+  var MAX_PENDING_PCM_CHUNKS = 200;
 
   class AudioEngine {
     constructor() {
@@ -103,6 +105,19 @@
       this._hearingProtectionFilter = null;
 
       this._safetyGainNode = null;
+
+      // ── 播放/暂停的主音量包络 ────────────────────────────────────────
+      // 挂在 limiter → 输出 worklet 之间的最后一级，只负责「按下去/放出来」这一下。
+      // 源侧 gain 一律不碰：稳态仍由 _effectiveVolume() 决定，交叉淡变的自动化曲线
+      // 也只跑在源侧，这里到顶永远是 1.0。
+      this._fadeGain = null;
+      this._fadeState = null;        // { from, to, t0, dur }
+      this._fadeSuspendTimer = null;
+      // 挂起的音频时钟目标时刻。窗口最小化/被遮挡时 DOMTimer 会被钳到 1Hz，
+      // 所以真正的落地判定放在音频渲染回调里（_tickFadeSuspend），timer 只是前台兜底。
+      this._fadeSuspendAt = null;
+      this._FADE_OUT_SEC = 0.14;
+      this._FADE_IN_SEC = 0.20;
 
       this._SAFETY_MAX_GAIN = 0.398;
 
@@ -356,6 +371,11 @@
         this._safetyGainNode = this._ctx.createGain();
         this._safetyGainNode.gain.value = 1.0;
 
+        this._fadeGain = this._ctx.createGain();
+        this._fadeGain.gain.value = 1.0;
+        this._fadeState = { from: 1, to: 1, t0: 0, dur: 0 };
+        this._fadeSuspendAt = null;
+
         this._normGain = this._ctx.createGain();
         this._normGain.gain.value = this._normalizationLinear();
         // 人声控制插在总输入与归一化之间；关闭时是纯直通（dry=1 / wet=0）
@@ -381,7 +401,8 @@
 
         this._limiter.connect(this._hearingProtectionFilter);
         this._hearingProtectionFilter.connect(this._safetyGainNode);
-        this._safetyGainNode.connect(this._outputNode);
+        this._safetyGainNode.connect(this._fadeGain);
+        this._fadeGain.connect(this._outputNode);
 
         this._outputNode.connect(this._ctx.destination);
 
@@ -397,6 +418,7 @@
         analyserSink.connect(this._ctx.destination);
 
         this._outputNode.port.onmessage = (e) => {
+          this._tickFadeSuspend();
           if (this.onOutput) this.onOutput(e.data);
         };
 
@@ -459,6 +481,13 @@
       this._guitarFilters = null;
       this._hearingProtectionFilter = null;
       this._safetyGainNode = null;
+      this._fadeGain = null;
+      this._fadeState = null;
+      this._fadeSuspendAt = null;
+      if (this._fadeSuspendTimer) {
+        clearTimeout(this._fadeSuspendTimer);
+        this._fadeSuspendTimer = null;
+      }
       this._vocalChain = null;
       this._vocalAux = null;
       this._eqBandGains = new Array(16).fill(0);
@@ -670,8 +699,11 @@
       }
 
       try {
-        const audioBuffer = await this._loadAndDecode(filePath);
-        if (this._generation !== gen) return;
+        const audioBuffer = await this._loadAndDecode(
+          filePath,
+          () => this._generation === gen && this._currentFilePath === filePath
+        );
+        if (!audioBuffer || this._generation !== gen) return;
 
         this._currentBuffer = audioBuffer;
         this._vocalStereo = audioBuffer.numberOfChannels >= 2;
@@ -700,6 +732,8 @@
       this._resumeAfterLoad = false;
       this._isPaused = paused;
       if (paused) {
+        // 以暂停态起步：主增益先钉到 0，之后 resume() 才有 0→1 的淡入
+        this._rampFade(0, 0);
         if (this._ctx) this._ctx.suspend();
       } else {
         this._startPositionTimer();
@@ -875,6 +909,11 @@
 
     stop() {
       var wasCrossfading = this._crossfadeActive;
+      this._fadeSuspendAt = null;      // 作废还没落地的 suspend
+      if (this._fadeSuspendTimer) {
+        clearTimeout(this._fadeSuspendTimer);
+        this._fadeSuspendTimer = null;
+      }
       this._stopCrossfadeTimer();
       this._stopPositionTimer();
       this._stopExpansionEffect();
@@ -940,7 +979,10 @@
 
       this._tlInit();
 
-      this._cache.shrinkTo(16 * 1024 * 1024);
+      this._cache.shrinkTo(8 * 1024 * 1024);
+
+      // 下一首从头开始时主增益必须是满的（暂停态残留的 0 会让人以为没声音）
+      this._rampFade(1, 0);
 
       if (this._ctx && this._ctx.state === 'running') {
         this._ctx.suspend();
@@ -949,20 +991,127 @@
 
     pause() {
       if (this._isPlaying && !this._isPaused && this._ctx) {
-        this._ctx.suspend();
         this._isPaused = true;
         this._stopPositionTimer();
+        this._fadeOutAndSuspend();
         return;
       }
       // 还在加载（初始化/解码）时收到暂停：加载完成后再落实。
       if (this._loadInFlight) this._resumeAfterLoad = false;
     }
 
+    // 主音量包络的当前值：按自己排的曲线算，不依赖 AudioParam.value 的读取语义。
+    _fadeValueNow() {
+      var st = this._fadeState;
+      if (!st) return this._fadeGain ? this._fadeGain.gain.value : 1;
+      if (!(st.dur > 0)) return st.to;
+      var t = (this._ctx ? this._ctx.currentTime : st.t0 + st.dur) - st.t0;
+      if (t >= st.dur) return st.to;
+      if (t <= 0) return st.from;
+      var p = t / st.dur;
+      return st.from + (st.to - st.from) * (0.5 - 0.5 * Math.cos(Math.PI * p));
+    }
+
+    // 把主增益推到 target。两端斜率为 0 的余弦 S 形 —— 硬切线性淡变听感会「断」，
+    // 而且 0 端点若有斜率，波形在非零处被截断就会咔哒。
+    _rampFade(target, seconds) {
+      if (!this._fadeGain || !this._ctx) return;
+      var g = this._fadeGain.gain;
+      var now = this._ctx.currentTime;
+      var from = this._fadeValueNow();
+      try {
+        if (typeof g.cancelAndHoldAtTime === 'function') g.cancelAndHoldAtTime(now);
+        else g.cancelScheduledValues(now);
+      } catch (e) {  }
+
+      if (!(seconds > 0) || Math.abs(from - target) < 1e-4) {
+        try { g.setValueAtTime(target, now); } catch (e) { g.value = target; }
+        this._fadeState = { from: target, to: target, t0: now, dur: 0 };
+        return;
+      }
+
+      var steps = 16;
+      for (var i = 1; i <= steps; i++) {
+        var p = i / steps;
+        var s = 0.5 - 0.5 * Math.cos(Math.PI * p);
+        g.linearRampToValueAtTime(from + (target - from) * s, now + seconds * p);
+      }
+      this._fadeState = { from: from, to: target, t0: now, dur: seconds };
+    }
+
+    // 直接 suspend 是硬切（波形在非零处断掉＝咔哒），先走完 _FADE_OUT_SEC 再挂起。
+    _fadeOutAndSuspend() {
+      var ctx = this._ctx;
+      if (this._fadeSuspendTimer) {
+        clearTimeout(this._fadeSuspendTimer);
+        this._fadeSuspendTimer = null;
+      }
+      if (!this._fadeGain) {
+        this._fadeSuspendAt = null;
+        try { ctx.suspend(); } catch (e) {  }
+        return;
+      }
+      this._rampFade(0, this._FADE_OUT_SEC);
+      // 目标时刻按音频时钟记。真正落地靠 _tickFadeSuspend（音频渲染每 ~100ms 推一块 PCM
+      // 驱动，最小化/被遮挡照常跑）；下面这个 timer 只在前台窗口里抢精确度。
+      this._fadeSuspendAt = ctx.currentTime + this._FADE_OUT_SEC;
+      var self = this;
+      this._fadeSuspendTimer = setTimeout(function () {
+        self._fadeSuspendTimer = null;
+        self._applyFadeSuspend();
+      }, this._FADE_OUT_SEC * 1000 + 24);
+    }
+
+    // 音频渲染回调驱动的落地判定：ctx.currentTime 在窗口藏起来时照常推进，
+    // 而 DOMTimer 会被钳到 1Hz —— 这就是「按了暂停要等一秒才停」的根因。
+    _tickFadeSuspend() {
+      if (this._fadeSuspendAt === null) return;
+      if (!this._ctx) return;
+      // 一块 PCM 有 100ms 长，判定放在块尾，避免早挂起吃掉淡出的尾巴
+      if (this._ctx.currentTime < this._fadeSuspendAt) return;
+      this._applyFadeSuspend();
+    }
+
+    _applyFadeSuspend() {
+      if (this._fadeSuspendAt === null) return;   // 已经落地过 / 被 resume-stop 撤单
+      this._fadeSuspendAt = null;
+      if (this._fadeSuspendTimer) {
+        clearTimeout(this._fadeSuspendTimer);
+        this._fadeSuspendTimer = null;
+      }
+      if (!this._isPaused) return;
+      var ctx = this._ctx;
+      if (!ctx) return;
+      if (ctx.state === 'running') {
+        try { ctx.suspend(); } catch (e) {  }
+      }
+    }
+
+    _fadeInAndResume() {
+      var ctx = this._ctx;
+      this._fadeSuspendAt = null;      // 撤掉还没落地的 suspend
+      if (this._fadeSuspendTimer) {
+        clearTimeout(this._fadeSuspendTimer);
+        this._fadeSuspendTimer = null;
+      }
+      if (!ctx) return;
+      if (ctx.state === 'suspended') {
+        try {
+          var p = ctx.resume();
+          if (p && typeof p.catch === 'function') p.catch(function () {  });
+        } catch (e) {  }
+      }
+      if (!this._fadeGain) return;
+      // 曲线时刻按 currentTime 排，挂起期间 currentTime 是冻住的，所以先排后 resume 不会错位；
+      // 淡出被打断时从当前值接上去，不会跳。
+      this._rampFade(1, this._FADE_IN_SEC);
+    }
+
     resume() {
       if (this._isPlaying && this._isPaused && this._ctx) {
-        this._ctx.resume();
         this._isPaused = false;
         this._startPositionTimer();
+        this._fadeInAndResume();
         return;
       }
       if (this._loadInFlight) this._resumeAfterLoad = true;
@@ -1208,8 +1357,22 @@
     async setNextInfo(filePath, durationMs, forceStreaming, nextStartOffsetMs) {
       if (this._nextFilePath && this._nextFilePath !== filePath) {
         this._transitionPlan = null;
-        this._cancelGaplessSchedule();
+        if (!this._crossfadeActive) this._cancelGaplessSchedule();
         this._lastTransitionExecution = '';
+      }
+      if (this._nextFilePath && this._nextFilePath !== filePath && !this._crossfadeActive) {
+        // A failed/slow load for the new next track must not leave the old
+        // decoded buffer (and its source) pinned indefinitely.
+        this._safeStopSource(this._nextSource);
+        this._safeDisconnect(this._nextGain);
+        this._nextSource = null;
+        this._nextGain = null;
+        this._nextBuffer = null;
+        this._disposeStreamingNode(this._nextStreamingNode, this._nextStreamingGain);
+        this._nextStreamingNode = null;
+        this._nextStreamingGain = null;
+        this._pendingNextStreamingPcm = [];
+        this._nextStreamingPrimed = false;
       }
       this._nextFilePath = filePath;
       this._nextDurationMs = durationMs;
@@ -1248,8 +1411,11 @@
       var lastErr = null;
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
-          const buf = await this._loadAndDecode(filePath);
-          if (this._nextFilePath !== filePath) {
+          const buf = await this._loadAndDecode(
+            filePath,
+            () => this._nextFilePath === filePath
+          );
+          if (!buf || this._nextFilePath !== filePath) {
             console.log('[AudioEngine] Next file changed during load, discarding:', filePath);
             return;
           }
@@ -1558,6 +1724,9 @@
       this._tempoStretchedSource = src;
       this._currentSource = src;
       if (old) {
+        // The old source is intentionally replaced; drop its track-ended
+        // closure so it cannot retain the previous AudioBuffer.
+        try { old.onended = null; } catch (_) {}
         // 30ms 微交叉淡化，避免 WSOLA 拼接点在安静段落出现咔哒声。
         try {
           var oldFade = ctx.createGain();
@@ -2198,6 +2367,7 @@
       this._currentSource = null;
       this._currentGain = null;
       this._currentBuffer = null;
+      this._tempoStretchedSource = null;
 
       if (this._currentStreamingNode) {
         this._disposeStreamingNode(this._currentStreamingNode, this._currentStreamingGain);
@@ -2393,13 +2563,11 @@
 
     _cancelGaplessSchedule() {
       if (this._gaplessScheduledSource) {
-        try { this._gaplessScheduledSource.onended = null; } catch (_) {}
-        try { this._gaplessScheduledSource.stop(); } catch (_) {}
-        try { this._gaplessScheduledSource.disconnect(); } catch (_) {}
+        this._safeStopSource(this._gaplessScheduledSource);
         this._gaplessScheduledSource = null;
       }
       if (this._gaplessScheduledGain) {
-        try { this._gaplessScheduledGain.disconnect(); } catch (_) {}
+        this._safeDisconnect(this._gaplessScheduledGain);
         this._gaplessScheduledGain = null;
       }
       this._gaplessScheduledEndTime = 0;
@@ -2409,11 +2577,10 @@
       if (!this._gaplessScheduledSource) return;
 
       if (this._currentSource) {
-        try { this._currentSource.onended = null; } catch (_) {}
-        try { this._currentSource.disconnect(); } catch (_) {}
+        this._safeStopSource(this._currentSource);
       }
       if (this._currentGain) {
-        try { this._currentGain.disconnect(); } catch (_) {}
+        this._safeDisconnect(this._currentGain);
       }
 
       this._currentSource = this._gaplessScheduledSource;
@@ -2681,6 +2848,12 @@
 
     setDllBufferLatency(ms) {
       this._dllBufferLatencyMs = ms || 0;
+    }
+
+    // 信号进输出链路 → 听众耳朵的实际延迟（进度条/歌词已经按它扣过）。
+    // 视觉律动要对齐"听到的声音"时也用它（now_playing 的 _beatCompensationMs）。
+    getOutputLatencyMs() {
+      try { return this._currentLatencyMs(); } catch (e) { return 0; }
     }
 
     setCrossfadeEnabled(enabled) {
@@ -3494,6 +3667,21 @@
       if (wasCrossfading && this.onCrossfadeCancel) this.onCrossfadeCancel();
     }
 
+    _queuePendingPcm(list, ab) {
+      var bytes = typeof list.__pcmBytes === 'number' ? list.__pcmBytes : 0;
+      if (typeof list.__pcmBytes !== 'number') {
+        for (var i = 0; i < list.length; i++) bytes += list[i].byteLength || 0;
+      }
+      list.push(ab);
+      bytes += ab.byteLength;
+      while (list.length > 0 &&
+             (list.length > MAX_PENDING_PCM_CHUNKS || bytes > MAX_PENDING_PCM_BYTES)) {
+        var old = list.shift();
+        bytes -= old.byteLength || 0;
+      }
+      list.__pcmBytes = Math.max(0, bytes);
+    }
+
     pushStreamingPcm(float32Array) {
 
       var ab;
@@ -3507,13 +3695,7 @@
 
       if (!this._currentStreamingNode) {
 
-        if (this._pendingStreamingPcm.length < 200) {
-          this._pendingStreamingPcm.push(ab);
-        } else {
-
-          this._pendingStreamingPcm.shift();
-          this._pendingStreamingPcm.push(ab);
-        }
+        this._queuePendingPcm(this._pendingStreamingPcm, ab);
         return;
       }
 
@@ -3550,12 +3732,7 @@
 
       if (!this._nextStreamingNode) {
 
-        if (this._pendingNextStreamingPcm.length < 200) {
-          this._pendingNextStreamingPcm.push(ab);
-        } else {
-          this._pendingNextStreamingPcm.shift();
-          this._pendingNextStreamingPcm.push(ab);
-        }
+        this._queuePendingPcm(this._pendingNextStreamingPcm, ab);
       } else {
 
         this._nextStreamingNode.port.postMessage({ type: 'pcm', samples: ab }, [ab]);
@@ -3636,10 +3813,19 @@
       return promise;
     }
 
-    async _loadAndDecode(filePath) {
-      const arrayBuffer = await this._loadFile(filePath);
+    async _loadAndDecode(filePath, isCurrent) {
+      let arrayBuffer = await this._loadFile(filePath);
+      if (isCurrent && !isCurrent()) return null;
 
-      const audioBuffer = await this._ctx.decodeAudioData(arrayBuffer.slice(0));
+      // decodeAudioData 会直接 detach 传入的 ArrayBuffer，这里不再 slice 复制一份整文件。
+      // 当前曲目与下一首同时命中同一文件时会共用同一份 IPC 数据，
+      // 后拿到的那份已被 detach，必须重新取一次。
+      if (arrayBuffer.byteLength === 0) {
+        arrayBuffer = await this._loadFile(filePath);
+        if (isCurrent && !isCurrent()) return null;
+      }
+
+      const audioBuffer = await this._ctx.decodeAudioData(arrayBuffer);
       return audioBuffer;
     }
 

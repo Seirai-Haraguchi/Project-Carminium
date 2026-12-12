@@ -558,10 +558,11 @@ body {
   transition: color var(--motion-medium) var(--ease-standard);
 }
 
-/* 日语字段字体：'Carminium JP UI' 由 utils.applyJpUiFont() 动态注册，
-   只覆盖假名区段；非假名字符继续落到 --ui-font */
-html.jp-ui-font body {
-  font-family: 'Carminium JP UI', var(--ui-font);
+/* 日语字段字体：字段里出现假名时整段换成日文字体。命中的字段由
+   utils.applyJpUiFont() 挂上 .jp-ui-kana，字体族来自 --jp-ui-font-stack，
+   汉字和假名一起换（不是只替换假名字形） */
+html.jp-ui-font .jp-ui-kana {
+  font-family: var(--jp-ui-font-stack);
 }
 
 button {
@@ -2543,15 +2544,18 @@ background: linear-gradient(180deg,
 /* 律动层：.np-bg-mask 把封面盖掉了大半（88% 以下完全不透明），在 covers 上做 scale /
    opacity 变化平均下来整屏差不到 1.4/255，等于看不见。这一层在 mask 之上。
    做法参考 AMLL（applemusic-like-lyrics）的 bg-render：多主色场 + 音量推拉 + 暗角，
-   只是把 WebGL mesh 换成 120×72 的 canvas 每帧重绘（浏览器放大即天然模糊），
-   因此是"色团真的在游动"，不是整张图平移。 */
+   只是把 WebGL mesh 换成约三分之一分辨率的 canvas 每帧重绘，因此是"色团真的在游动"，
+   不是整张图平移。 */
 .np-bg-fluid {
   position: absolute;
   inset: -4%;
   pointer-events: none;
-  /* 常驻 + 能量叠加：纯靠 --beat-glow 会让颜色只在鼓点闪一下，
-     流体本身应该一直在流，音乐只在它上面加一层强弱。 */
-  opacity: calc(var(--fluid-base, 0.16) + var(--beat-glow, 0) * var(--fluid-gain, 0.62));
+  /* 常驻 + 能量叠加：流体本身一直在流，鼓点只在其上叠一层强弱。
+     --beat-glow 是 0..1 的鼓点包络（DB 域相对低频，见 now_playing.js 的 BEAT_DB_SPAN），
+     --fluid-gain 由 JS 按主题给（暗 0.56 / 亮 0.60）：
+     透明度 0.24 → 0.80（暗）。0.80 是"看得见的跳"，再多就压歌词了。
+     色团半径与颜色的变化画在 canvas 里，跟这一层一起构成鼓点。 */
+  opacity: min(1, calc(var(--fluid-base, 0.24) + var(--beat-glow, 0) * var(--fluid-gain, 0.56)));
   transform: scale(1.04);
   will-change: opacity;
 }
@@ -3462,6 +3466,100 @@ padding: 0;
   padding: 0;
   margin: 0;
   overflow: hidden;
+}
+
+/* ── Logo 彩蛋：osu 风格的全窗口 Logo 画面 ────────────────────────────
+   点击标题栏 Logo 进入：全窗口视图那组背景（封面混色 / 流体 / 视频）整个撤掉，
+   换成专辑封面加一点模糊，其余控件全部隐藏；中央是带白色外环的品牌圆盘，
+   外圈一圈随频谱起伏的白色光束。
+   点画面任意处或 Esc 退出（见 now_playing.js 的 Logo 彩蛋段）。 */
+.now-playing-pane.np-osu > *:not(.np-osu-stage) {
+  display: none !important;
+}
+
+.np-osu-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.np-osu-stage[hidden] {
+  display: none;
+}
+
+/* 专辑封面铺满全窗口再模糊一点：模糊会把边缘吃掉，所以往外多铺一圈 */
+.np-osu-backdrop {
+  position: absolute;
+  inset: -6%;
+  z-index: 0;
+  background: var(--egg-cover, none) center / cover no-repeat;
+  filter: blur(16px) saturate(1.05) brightness(0.72);
+  opacity: var(--egg-in, 0);
+  pointer-events: none;
+}
+
+/* 暗角 + 圆盘背后的品牌色雾：只压边缘，中间留给圆盘和光束 */
+.np-osu-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 61, 97, 0.12), rgba(255, 61, 97, 0) 46%),
+    radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0) 34%, rgba(0, 0, 0, 0.46) 100%);
+  opacity: var(--egg-in, 0);
+}
+
+.np-osu-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  /* osu 的 visualiser 是 additive 混合：叠在封面背景上只会加亮，不会盖住 */
+  mix-blend-mode: plus-lighter;
+}
+
+/* Logo 尺寸和 now_playing.js 里的推算（osu 主菜单初始态：可见圆盘 481/768 ≈ 62.67vmin）必须一致 */
+.np-osu-logo {
+  position: relative;
+  z-index: 3;
+  width: 62.67vmin;
+  height: 62.67vmin;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+/* 真正的品牌 SVG（白环 + 渐变底盘 + 菱形线纹 + 中央音符），由 now_playing.js 注入 */
+.np-osu-art {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.np-osu-art svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 18px 46px rgba(0, 0, 0, 0.35));
+}
+
+/* osu 的 ripple：和 logo 同尺寸的白环，按鼓点放大 4% 并淡出 */
+.np-osu-ripple {
+  position: absolute;
+  inset: 0;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
 }
 
 .np-header {
@@ -6497,6 +6595,19 @@ select.cmd-text-field__input + .cmd-text-field__label {
   gap: 8px;
 }
 
+/* 设置行里的 M3E Button Group：沿用对话框 .md-segbar 的 40 高与 1px outline，
+   只去掉它在对话框里的下外边距，并把段内边距收窄以适配行尾宽度。 */
+.settings-segbar {
+  margin-bottom: 0;
+}
+
+.settings-segbar .md-segbar-btn {
+  padding: 0 14px;
+  font-size: var(--md-comp-settings-label-size);
+  line-height: var(--md-comp-settings-label-line);
+  letter-spacing: var(--md-comp-settings-label-tracking);
+}
+
 .settings-group-header {
   font-size: var(--md-sys-typescale-title-small-size);
   line-height: var(--md-sys-typescale-title-small-line);
@@ -7459,6 +7570,125 @@ select.cmd-text-field__input + .cmd-text-field__label {
   color: rgba(255,255,255,0.95);
 }
 
+/* ── 歌手链接对话框 ────────────────────────────────────────────────── */
+.artist-link-dialog {
+  width: min(880px, calc(100vw - 48px));
+  height: min(620px, calc(100vh - 48px));
+  max-width: none;
+  max-height: none;
+  min-width: 540px;
+  min-height: 420px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  resize: both;
+}
+.artist-link-dialog::after {
+  content: '';
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 12px;
+  height: 12px;
+  border-right: 2px solid var(--md-outline);
+  border-bottom: 2px solid var(--md-outline);
+  border-radius: 0 0 4px 0;
+  opacity: 0.45;
+  pointer-events: none;
+}
+.artist-link-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(230px, 0.85fr) minmax(300px, 1.15fr);
+  gap: 24px;
+}
+.artist-link-left,
+.artist-link-right {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.artist-link-left .cmd-dialog-title { margin-bottom: 8px; }
+.artist-link-hint {
+  margin: 0 0 4px;
+  color: var(--md-on-surface-variant);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.artist-link-left-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.artist-link-left-scroll::-webkit-scrollbar,
+.artist-link-candidates::-webkit-scrollbar { width: 6px; }
+.artist-link-left-scroll::-webkit-scrollbar-thumb,
+.artist-link-candidates::-webkit-scrollbar-thumb {
+  background: var(--md-outline-variant);
+  border-radius: var(--shape-full);
+}
+.artist-link-left .settings-group-header {
+  padding: 14px 0 6px;
+  font-size: var(--md-sys-typescale-title-small-size);
+  line-height: var(--md-sys-typescale-title-small-line);
+  font-weight: var(--md-sys-typescale-emphasized-title-font-weight);
+  color: var(--md-primary);
+}
+.artist-link-left-scroll .settings-group-header:first-child { padding-top: 4px; }
+.artist-link-selected.ae-chips {
+  min-height: 30px;
+  margin: 0 0 8px;
+}
+.artist-link-selected .ae-chip {
+  height: 30px;
+  line-height: 30px;
+}
+.artist-link-display {
+  --md-comp-seglist-item-container: var(--md-surface-container-high);
+}
+.artist-link-right { gap: 12px; }
+.artist-link-tabs { flex: 0 0 auto; }
+.artist-link-search {
+  width: 100%;
+  margin: 0;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+.artist-link-candidates {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  --md-comp-seglist-item-container: var(--md-surface-container-high);
+}
+.artist-link-candidate .settings-row-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--shape-full);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
+  font-weight: 700;
+}
+.artist-link-empty {
+  margin: 18px 0;
+  text-align: center;
+  color: var(--md-on-surface-variant);
+}
+.artist-link-actions {
+  flex: 0 0 auto;
+}
+.artist-link-actions .artist-link-unlink {
+  margin-right: auto;
+  color: var(--md-error);
+}
+
 /* ── 艺人信息编辑对话框 ─────────────────────────────────────────────
    尽量不造新皮肤：分段＝.md-segbar（M3 segmented），候选列表＝.md-seglist +
    .settings-row，分组标题＝.settings-group-header，输入＝.settings-font-input。
@@ -7664,13 +7894,16 @@ select.cmd-text-field__input + .cmd-text-field__label {
   align-items: center;
   gap: 2px;
   height: 30px;
-  padding: 0 4px 0 12px;
+  padding: 0 12px;
   border-radius: var(--shape-full);
   background-color: var(--md-secondary-container);
   color: var(--md-on-secondary-container);
   font-size: var(--md-comp-settings-sub-size);
   line-height: 1;
   white-space: nowrap;
+}
+.ae-chip:has(.ae-chip-x) {
+  padding: 0 4px 0 12px;
 }
 .ae-chip-x {
   width: 22px;
@@ -7820,28 +8053,71 @@ select.cmd-text-field__input + .cmd-text-field__label {
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: rgba(0, 0, 0, 0.32);
-  opacity: 0;
-  transition: opacity 0.18s cubic-bezier(0.2, 0, 0, 1);
   pointer-events: none;
 }
-.context-menu-layer.open {
-  opacity: 1;
-  pointer-events: auto;
+/* FlClash 的 AnchoredPopupRoute.barrierColor 为 null（弹窗原本不压暗页面），
+   这里补一层 M3E scrim：色值与时长跟 .cmd-dialog-overlay 对齐。
+   🔴 遮罩是 layer 的**兄弟节点**，不能写成 layer 自己的 background-color——
+   给 layer 加 opacity/背景会让 .mdx::after 的 backdrop-filter 重新建 backdrop
+   root，毛玻璃会整块变灰发糊。 */
+.context-menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  background: rgba(0, 0, 0, 0.32);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s cubic-bezier(0.2, 0, 0, 1);
 }
+.context-menu-scrim.open { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .context-menu-scrim { transition: none; }
+}
+/* modal barrier 只负责吃掉点击（.open 才接管 pointer-events）。 */
+.context-menu-layer.open { pointer-events: auto; }
+
+/* 菜单壳＝一颗玻璃滴：位置、宽高、圆角全由 JS 弹簧逐帧写入，
+   内容用 transform 钉在最终位置，所以文字不会被缩放拉糊。 */
 .context-menu-container {
   position: absolute;
   display: flex;
   flex-direction: column;
   width: 300px;
-  /* origin 由 JS 按触发点/按钮位置写入 → 视觉上从锚点长出来，而不是从中心胀开 */
-  transform-origin: 0 0;
-  transform: scale(0.94);
-  transition: transform 0.2s cubic-bezier(0.05, 0.7, 0.1, 1);
+  /* FlClash 的卡片几何：_cardRadius = _itemRadius(16) + _cardInset(8) = 24。
+     行圆角由 .mdx 的同心公式自动变成 24 − 8 = 16 = _itemRadius。
+     🔴 不要改回令牌默认的 28px：动画弹簧收在 24，静止值必须是 24，否则落位会跳角 */
+  --md-comp-mdx-shape: 24px;
+  /* _PopupLayoutDelegate.getConstraintsForChild：菜单框被 loose 约束限制在
+     屏幕减去 _screenMargin×2 的范围内，放不下就内部滚动而不是溢出屏幕 */
+  max-height: calc(100vh - 32px);
 }
-.context-menu-layer.open .context-menu-container {
-  transform: scale(1);
+/* 壳的底板与取色光晕跟随展开进度（--cm-shell-alpha = settled），对应 FlClash 的
+   fill = lerp(sourceColor, surfaceColor, settled)；圆角跟随 --cm-radius */
+.context-menu-container.mdx::after {
+  background: color-mix(in srgb, var(--md-comp-mdx-plate) calc(var(--cm-shell-alpha, 1) * 100%), transparent);
 }
+.context-menu-container.mdx::before {
+  border-radius: calc(var(--cm-radius, var(--md-comp-mdx-shape)) + var(--md-comp-mdx-aura-spread));
+  opacity: calc(var(--md-comp-mdx-aura-opacity) * var(--cm-shell-alpha, 1));
+}
+.context-menu-list {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+/* 源控件快照（FlClash sourceImage）：克隆节点保留原类名，几何由 JS 逐帧写入，
+   必须盖在菜单壳上方（壳有 overflow:hidden，所以不能放进去） */
+.context-menu-layer > .cm-source-ghost {
+  position: fixed;
+  z-index: 1;
+  margin: 0;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+
+/* 行不单独做入场：FlClash 的做法是整块内容跟着壳一起缩放、由虚到实 */
+
 .context-menu-header {
   padding: 10px 12px;
   min-height: 64px;
@@ -8088,11 +8364,12 @@ select.cmd-text-field__input + .cmd-text-field__label {
   max-height: 380px;
   display: flex;
   flex-direction: column;
-  animation: ctx-submenu-in 120ms cubic-bezier(0.2, 0, 0, 1);
+  /* origin 由 JS 写到主菜单那一侧的顶角 → 从父项旁边长出来 */
+  animation: ctx-submenu-in 280ms cubic-bezier(0.22, 1.3, 0.24, 1) backwards;
 }
 @keyframes ctx-submenu-in {
-  from { opacity: 0; transform: scale(0.96); }
-  to   { opacity: 1; transform: scale(1); }
+  from { opacity: 0; transform: scale(0.82) translateY(-6px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
 }
 .context-submenu-list {
   display: flex;
@@ -8508,62 +8785,6 @@ body.settings-active.np-fullscreen .title-bar-center {
   padding-bottom: 20px;
 }
 
-.settings-memory-info {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px var(--md-comp-list-item-padding-inline);
-}
-.settings-memory-stats {
-  width: 100%;
-}
-.settings-memory-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px 24px;
-}
-.settings-memory-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--md-outline-variant);
-}
-.settings-memory-label {
-  font-size: 13px;
-  color: var(--md-on-surface-variant);
-}
-.settings-memory-value {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--md-on-surface);
-  font-variant-numeric: tabular-nums;
-}
-.settings-memory-cleanup-btn {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border-radius: 20px;
-  border: 1px solid var(--md-outline);
-  background: transparent;
-  color: var(--md-on-surface);
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 120ms;
-}
-.settings-memory-cleanup-btn:hover:not(:disabled) {
-  background: var(--md-state-hover);
-}
-.settings-memory-cleanup-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.settings-memory-cleanup-btn .material-symbols-rounded {
-  font-size: 18px;
-}
-
 .settings-eq-fullwidth {
   position: relative;
   padding: 18px var(--md-comp-list-item-padding-inline) 10px;
@@ -8781,6 +9002,14 @@ body.settings-active.np-fullscreen .title-bar-center {
   height: 11px;
 }
 
+/* 标题栏功能图标（歌词 / 浮窗 / 设置）：15px 渲染 → 笔画约 1px，
+   与上面 Segoe 窗口字形同一视觉重量。按下态的笔画加重也走这条 transition。 */
+.title-bar-glyph-app svg {
+  width: 15px;
+  height: 15px;
+  transition: stroke-width 0.15s var(--ease-standard);
+}
+
 .title-bar-btn:hover {
   background: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
 }
@@ -8805,16 +9034,26 @@ body.settings-active.np-fullscreen .title-bar-center {
   border-radius: 6px;
 }
 
-.title-bar-settings {
+.title-bar-settings,
+.title-bar-desktop-lyrics,
+.title-bar-mini {
   width: 40px;
-}
-.title-bar-settings .material-symbols-rounded {
-  font-size: 18px;
-  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
-  pointer-events: none;
 }
 .title-bar-settings:hover {
   color: var(--md-primary);
+}
+
+/* 桌面歌词入口（与浮窗按钮并列）：按下＝primary + 淡底 + 笔画加重。
+   和标题栏其它按钮同一套克制语言，不铺大色块。 */
+.title-bar-desktop-lyrics:hover {
+  color: var(--md-primary);
+}
+.title-bar-desktop-lyrics[aria-pressed="true"] {
+  color: var(--md-primary);
+  background: color-mix(in srgb, var(--md-primary) 12%, transparent);
+}
+.title-bar-desktop-lyrics[aria-pressed="true"] .title-bar-glyph-app svg {
+  stroke-width: 2.2;
 }
 
 .platform-non-win .traffic-light-group {
@@ -8923,6 +9162,9 @@ body.settings-active.np-fullscreen .title-bar-center {
   width: 22px;
   height: 22px;
   flex-shrink: 0;
+  cursor: pointer;
+  /* 标题栏整体是拖动区，不标 no-drag 的话原生拖动会把点击吃掉（点了没反应） */
+  -webkit-app-region: no-drag;
 }
 
 .title-bar-logo svg {

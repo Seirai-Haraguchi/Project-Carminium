@@ -33,7 +33,7 @@ button:focus-visible, .mini-progress:focus-visible { outline: 2px solid rgba(255
   white-space: nowrap; pointer-events: none;
   font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
 }
-html.jp-ui-font body { font-family: 'Carminium JP UI', var(--ui-font); }
+html.jp-ui-font .jp-ui-kana { font-family: var(--jp-ui-font-stack); }
 
 .floating-root {
   position: relative; width: 540px; height: 246px; overflow: hidden;

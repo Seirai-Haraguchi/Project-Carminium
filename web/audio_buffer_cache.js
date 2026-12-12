@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const DEFAULT_MAX_BYTES = 24 * 1024 * 1024;
+  const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
 
   class AudioBufferCache {
     constructor(maxBytes) {

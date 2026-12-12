@@ -1,0 +1,603 @@
+/* 字体声明必须与主窗 style.css 逐条一致（「严格一致」的另一半是设置项来源，
+   见 desktop_lyrics.js）。字重落哪个文件由 @font-face 集合决定：少一条
+   Roboto 700，900 字重的歌词就会掉到 500 上再合成加粗，看起来比主窗更胖。 */
+@font-face {
+  font-family: 'Noto Sans SC';
+  font-style: normal;
+  font-weight: 400;
+  src: url(fonts/noto-sans-sc.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Noto Sans';
+  font-style: normal;
+  font-weight: 400;
+  src: url(fonts/noto-sans.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Noto Color Emoji Flags';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(fonts/noto-color-emoji-flags.woff2) format('woff2');
+  unicode-range: U+1F1E6-1F1FF;
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: normal;
+  font-weight: 100;
+  font-display: swap;
+  src: url(fonts/Roboto-Thin.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: italic;
+  font-weight: 100;
+  font-display: swap;
+  src: url(fonts/Roboto-ThinItalic.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+  src: url(fonts/Roboto-Light.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: italic;
+  font-weight: 300;
+  font-display: swap;
+  src: url(fonts/Roboto-LightItalic.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(fonts/Roboto-Regular.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url(fonts/Roboto-Italic.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(fonts/Roboto-Medium.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+  src: url(fonts/Roboto-MediumItalic.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(fonts/Roboto-Bold.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url(fonts/Roboto-BoldItalic.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Roboto';
+  font-style: italic;
+  font-weight: 900;
+  font-display: swap;
+  src: url(fonts/Roboto-BlackItalic.woff2) format('woff2');
+}
+
+/* 兜底令牌：取自主窗 style.css 的基线值。
+   主窗会把自己的内联 --md-* 整份推过来（pushThemePalette），渲染层写到 :root 上覆盖，
+   所以这里的值只在主窗还没推/没封面上色时生效。 */
+:root {
+  /* 与 style.css 的 :root --ui-font 逐字一致（含末尾 emoji flags 那族）：
+     ui_font 为空时主窗就是靠这条栈，桌面歌词不能是另一条。 */
+  --ui-font: 'Roboto', 'Google Sans Flex', 'Google Sans', 'Noto Sans SC', 'Noto Sans', 'Segoe UI Variable', 'Segoe UI', system-ui, 'Noto Color Emoji Flags', sans-serif;
+  --md-primary: #9ECAFF;
+  --md-primary-container: #00497D;
+  --md-secondary-container: #4A4458;
+  --md-on-secondary-container: #E8DEF8;
+  --md-surface-container-lowest: #0C0E11;
+  --md-surface-container-low: #191C20;
+  --md-surface-container: #1D2024;
+  --md-surface-container-high: #272A2E;
+  --md-surface-container-highest: #323539;
+  --md-on-surface: #E2E2E9;
+  --md-on-surface-variant: #C0C8CF;
+  --md-outline: #8A9299;
+  --md-outline-variant: #40484F;
+
+  /* 形状令牌必须带全：这个窗口不加载 style.css，var() 解析失败会静默退成 0，
+     表现就是「设了圆角却是直角」。 */
+  --md-sys-shape-corner-none: 0;
+  --md-sys-shape-corner-extra-small: 4px;
+  --md-sys-shape-corner-small: 8px;
+  --md-sys-shape-corner-medium: 12px;
+  --md-sys-shape-corner-large: 16px;
+  --md-sys-shape-corner-large-increased: 20px;
+  --md-sys-shape-corner-extra-large: 28px;
+  --md-sys-shape-corner-extra-large-increased: 32px;
+  --md-sys-shape-corner-full: 9999px;
+  --md-sys-elevation-level3:
+    0 1px 3px rgba(0, 0, 0, 0.3),
+    0 4px 8px 3px rgba(0, 0, 0, 0.15);
+
+  /* 动效/状态层令牌：主窗是从 style.css 拿的，这个窗口不加载它，必须自带。
+     缺一个就会静默退成 0s / 0%（表现为「点了没反应」「hover 没变化」）。 */
+  --md-sys-motion-spring-fast-spatial:  350ms cubic-bezier(0.42, 1.67, 0.21, 0.9);
+  --md-sys-motion-spring-fast-effects:  150ms cubic-bezier(0.31, 0.94, 0.34, 1);
+  --md-sys-state-hover-state-layer-opacity:   8%;
+  --md-sys-state-pressed-state-layer-opacity: 10%;
+}
+
+:root[data-theme="light"] {
+  --md-primary: #0061A4;
+  --md-primary-container: #D1E4FF;
+  --md-secondary-container: #E8DEF8;
+  --md-on-secondary-container: #1D192B;
+  --md-surface-container-lowest: #FFFFFF;
+  --md-surface-container-low: #F0F4F9;
+  --md-surface-container: #E4E8EE;
+  --md-surface-container-high: #DEE3E8;
+  --md-surface-container-highest: #D8DCE2;
+  --md-on-surface: #191C20;
+  --md-on-surface-variant: #40484F;
+  --md-outline: #70787F;
+  --md-outline-variant: #C0C8CF;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  font-family: var(--ui-font);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* 窗口四边留白＝浮层阴影的落脚处（level3 的 8px 模糊），不留会被窗口边界裁掉。 */
+.dl-root {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  opacity: var(--dl-opacity, 1);
+}
+
+/* 外壳＝主程序所有浮层的 .mdx 壳：28 圆角、8px 壳留白、level3 阴影、
+   **没有描边**（M3 的 filled/elevated 容器都不画边；项目 .mdx 也是 border:none）。
+   取色层不搬——透明窗口回读不到桌面，backdrop-filter 与径向取色在这里都是空转。 */
+.dl-panel {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  border: none;
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  /* 平时只有歌词浮在桌面上；鼠标进来才落底板（见 .is-hovered）。 */
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  transition:
+    background 0.2s cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 0.2s cubic-bezier(0.2, 0, 0, 1);
+  -webkit-app-region: drag;
+}
+
+.dl-root.is-hovered .dl-panel {
+  background: color-mix(in srgb, var(--md-surface-container) 72%, transparent);
+  box-shadow: var(--md-sys-elevation-level3);
+}
+
+/* 内层内容卡：圆角＝外壳 28 − 壳留白 8 = 20（.mdx 的同心圆角公式），
+   底色＝.mdx 的行色（surface-container-lowest 90%）。这是菜单/弹层里
+   「壳 + 行卡」那两层，桌面歌词只是把行换成歌词。 */
+.dl-body {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px 18px;
+  border-radius: calc(var(--md-sys-shape-corner-extra-large) - 8px);
+  background: transparent;
+  overflow: hidden;
+  transition: background 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.dl-root.is-hovered .dl-body {
+  background: color-mix(in srgb, var(--md-surface-container-lowest) 90%, transparent);
+}
+
+.dl-lines {
+  position: relative;
+  width: 100%;
+  transition: opacity 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.dl-row {
+  width: 100%;
+  overflow: hidden;
+}
+
+/* 与主窗 .np-lyrics-line 同一套排版：900 字重 + GRAD 120，行高 1.6 */
+.dl-row--main {
+  font-size: var(--dl-fs, 40px);
+  font-weight: 900;
+  font-variation-settings: 'wght' 900, 'GRAD' 120, 'opsz' 18;
+  line-height: 1.6;
+  letter-spacing: 0.01em;
+  color: var(--md-primary);
+}
+
+/* 副行＝主窗 .np-lyrics-trans（0.56em / 500 / 当前行用 primary） */
+.dl-row--sub {
+  margin-top: calc(var(--dl-fs, 40px) * 0.06);
+  font-size: calc(var(--dl-fs, 40px) * 0.56);
+  font-weight: 500;
+  font-variation-settings: 'wght' 500, 'GRAD' 0, 'opsz' 14;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: var(--md-primary);
+  opacity: 0.75;
+}
+
+/* 副行显示「下一句」时退回主窗非当前行的色角色，别和翻译混成一种语气。 */
+.dl-row--sub[data-kind="next"],
+.dl-row--sub[data-kind="meta"] {
+  color: var(--md-on-surface-variant);
+  opacity: 0.55;
+}
+
+.dl-scroll {
+  width: 100%;
+  overflow: hidden;
+  text-align: left;
+}
+
+.dl-root[data-align="center"] .dl-scroll {
+  text-align: center;
+}
+
+.dl-root[data-align="right"] .dl-scroll {
+  text-align: right;
+}
+
+/* 溢出时一律从左端起排：居中对齐会把首尾两个字各裁掉一半。 */
+.dl-scroll.is-overflow {
+  text-align: left;
+}
+
+.dl-text {
+  display: inline-block;
+  white-space: pre;
+  will-change: transform;
+}
+
+/* 逐字填充照搬主窗 .np-lyrics-line.word-sync：已唱 primary、未唱 primary 45%。
+   只有原歌词带词级时间戳才有 .dl-word；没有就整句纯色，不做整行扫光。 */
+.dl-word {
+  --p: 0%;
+  --wc: var(--md-primary);
+  --wc-muted: color-mix(in srgb, var(--md-primary) 45%, transparent);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    var(--wc) 0%,
+    var(--wc) calc(var(--p) - 2px),
+    var(--wc-muted) calc(var(--p) + 3px),
+    var(--wc-muted) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  display: inline;
+}
+
+/* 工具条＝主窗正在播放页 .np-secondary-controls 的同一套度量：整排连成一条
+   （M3E 连接式 Button Group）——段间只留 2px 缝、每段 corner-small(8)、
+   首末段外角＝半高(22) 半圆、选中段切 corner-full + secondary-container。
+   旧的「独立 40 高／12 圆角／12 间距」散珠款与主程序对不上，已废弃。 */
+.dl-dock {
+  --dl-seg-height: 44px;
+  --dl-seg-outer: calc(var(--dl-seg-height) / 2);
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: var(--dl-seg-height);
+  max-width: calc(100% - 16px);
+  padding: 0;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s cubic-bezier(0.2, 0, 0, 1);
+  -webkit-app-region: no-drag;
+}
+
+.dl-root.is-hovered .dl-dock {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.dl-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: var(--dl-seg-height, 44px);
+  padding: 0;
+  border: none;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  cursor: pointer;
+  transition: background var(--md-sys-motion-spring-fast-effects),
+              color var(--md-sys-motion-spring-fast-effects),
+              border-radius var(--md-sys-motion-spring-fast-spatial);
+}
+
+.dl-btn:hover {
+  background: var(--md-surface-container-highest);
+}
+
+.dl-btn:active {
+  background: color-mix(in srgb,
+    var(--md-on-surface) var(--md-sys-state-pressed-state-layer-opacity),
+    var(--md-surface-container-high));
+}
+
+.dl-btn:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
+}
+
+.dl-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  pointer-events: none;
+}
+
+/* 传输三键照 24 量：MDI 的 skip/play/pause 只占 24 格的一半（几何填充率约 50%），
+   和 lock(75%) / gear / close 放同一个 20px 会在视觉上轻一档。 */
+.dl-dock #dl-transport .dl-btn svg {
+  width: 24px;
+  height: 24px;
+}
+
+/* 播放键只用「主色图标」强调，不换底板/不加宽：整排是工具条，
+   再塞一块 primary 实心块会和对齐组的选中段抢注意力。 */
+.dl-dock #dl-play-btn {
+  color: var(--md-primary);
+}
+
+/* ── 设置块里的 M3E 控件 ───────────────────────────────────────────
+   Slider 照项目 .settings-slider 的紧凑档（弹层那套 12/6/18 令牌），
+   对齐组＝连接式 Button Group。首段（外角半圆）是播放控制，Slider 落在
+   中间段，四角都只是 corner-small。 */
+.dl-slider-wrap {
+  display: flex;
+  align-items: center;
+  flex: 0 1 150px;
+  min-width: 96px;
+  height: auto;
+  padding: 0 16px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-surface-container-high);
+}
+
+.dl-slider {
+  --md-comp-slider-track-height: 12px;
+  --md-comp-slider-track-shape: 6px;
+  --md-comp-slider-handle-width: 4px;
+  --md-comp-slider-handle-width-pressed: 2px;
+  --md-comp-slider-handle-height: 18px;
+  --md-comp-slider-track-gap: 6px;
+  --md-comp-slider-stop-size: 4px;
+
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: var(--md-comp-slider-track-height);
+  margin: 0;
+  border-radius: var(--md-comp-slider-track-shape);
+  outline: none;
+  cursor: pointer;
+  background:
+    radial-gradient(circle at calc(100% - var(--md-comp-slider-stop-inset, 0px)) 50%,
+      var(--md-on-secondary-container, var(--md-on-surface)) 0 calc(var(--md-comp-slider-stop-size) / 2),
+      transparent calc(var(--md-comp-slider-stop-size) / 2)),
+    linear-gradient(to right,
+      var(--md-primary) 0 calc(var(--slider-val, 50%) - var(--md-comp-slider-track-gap)),
+      transparent    calc(var(--slider-val, 50%) - var(--md-comp-slider-track-gap))),
+    var(--md-secondary-container, var(--md-surface-container-highest));
+}
+
+.dl-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--md-comp-slider-handle-width);
+  height: var(--md-comp-slider-handle-height);
+  background: var(--md-primary);
+  border: none;
+  border-radius: 9999px;
+  box-shadow: none;
+  transition: width 150ms cubic-bezier(0.31, 0.94, 0.34, 1),
+              height 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9);
+}
+
+.dl-slider:hover::-webkit-slider-thumb {
+  height: calc(var(--md-comp-slider-handle-height) + 6px);
+}
+
+.dl-slider:active::-webkit-slider-thumb {
+  width: var(--md-comp-slider-handle-width-pressed);
+  height: calc(var(--md-comp-slider-handle-height) + 6px);
+}
+
+.dl-slider:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+/* 对齐组＝连接式 Button Group：与工具条共用 2px 缝，每段 corner-small(8)，
+   选中段切 corner-full + secondary-container（和 .np-secondary-controls 的
+   .active 一致，不带 leading check，也不做宽度膨胀）。 */
+.dl-group {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.dl-seg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: var(--dl-seg-height, 44px);
+  padding: 0;
+  border: none;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  cursor: pointer;
+  transition: background var(--md-sys-motion-spring-fast-effects),
+              color var(--md-sys-motion-spring-fast-effects),
+              border-radius var(--md-sys-motion-spring-fast-spatial);
+}
+
+.dl-seg svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  pointer-events: none;
+}
+
+.dl-seg:hover {
+  background: var(--md-surface-container-highest);
+}
+
+.dl-seg:active {
+  background: color-mix(in srgb,
+    var(--md-on-surface) var(--md-sys-state-pressed-state-layer-opacity),
+    var(--md-surface-container-high));
+}
+
+.dl-group .dl-seg[aria-selected="true"] {
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.dl-group .dl-seg[aria-selected="true"]:hover {
+  background: color-mix(in srgb,
+    var(--md-on-secondary-container) var(--md-sys-state-hover-state-layer-opacity),
+    var(--md-secondary-container));
+}
+
+.dl-seg:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
+}
+
+/* 整排的首末段外角＝半高半圆（M3E 连接式 Button Group 的收口）：
+   首段＝播放控制的「上一首」，末段＝「关闭」。 */
+.dl-dock > :first-child > .dl-btn:first-child {
+  border-radius:
+    var(--dl-seg-outer, 22px) var(--md-sys-shape-corner-small)
+    var(--md-sys-shape-corner-small) var(--dl-seg-outer, 22px);
+}
+
+.dl-dock > :last-child > .dl-btn:last-child {
+  border-radius:
+    var(--md-sys-shape-corner-small) var(--dl-seg-outer, 22px)
+    var(--dl-seg-outer, 22px) var(--md-sys-shape-corner-small);
+}
+
+/* 播放/暂停双图标：与锁定图标同一套切法（data-playing 由渲染层写）。
+   暂停态不换成「实心方块底」——这一排全是 surface-container-high 的实色段，
+   多一层强调色会和选中段（对齐组）抢注意力。 */
+.dl-icon-pause {
+  display: none;
+}
+
+.dl-root[data-playing="true"] .dl-icon-play {
+  display: none;
+}
+
+.dl-root[data-playing="true"] .dl-icon-pause {
+  display: block;
+}
+
+/* 整排的宽度下限：窗口宽度由设置滑块控制（320 ~ 1600），10 段排满约 596px。
+   窄到装不下时先后让字号滑杆、再让对齐组让位——被窗口边界裁掉的那一段本来
+   就点不到，保住播放控制才有意义。 */
+@media (max-width: 640px) {
+  .dl-dock .dl-slider-wrap {
+    display: none;
+  }
+}
+
+@media (max-width: 510px) {
+  .dl-dock #dl-align-group {
+    display: none;
+  }
+}
+
+.dl-icon-unlock {
+  display: none;
+}
+
+.dl-root[data-locked="true"] .dl-icon-lock {
+  display: none;
+}
+
+.dl-root[data-locked="true"] .dl-icon-unlock {
+  display: block;
+}

@@ -15,7 +15,7 @@ container.innerHTML = `
         <div class="page-header">
           <div class="page-header-left">
             <h1 class="page-title" data-i18n="folders.title">媒体库</h1>
-            <p class="page-subtitle" id="library-count" data-i18n="folders.hint">添加本地音乐文件夹以构建您的媒体库。</p>
+            <p class="page-subtitle" id="library-count" data-i18n="folders.hint">添加本地音乐文件夹，将其中的曲目纳入媒体库。</p>
           </div>
           <div class="page-actions">
             <button class="btn-filled" id="btn-add-library">

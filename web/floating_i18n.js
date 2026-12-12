@@ -1,3 +1,12 @@
+/**
+ * Carminium — 浮动窗口精简 i18n（自动生成，请勿手改）
+ *
+ * ⚠️ 由 scripts/gen_floating_i18n.js 生成。新增键后重跑：
+ *      node scripts/gen_floating_i18n.js
+ *
+ * 只包含浮动窗用到的键（35 个 × 5 语言），
+ * 用于替换 209KB 的完整 i18n.js。API 与 App.i18n 兼容。
+ */
 (function () {
   'use strict';
 
@@ -18,7 +27,7 @@
       "common.confirm": "确认",
       "common.close": "关闭",
       "np.tab.info": "音乐信息",
-      "np.tab.queue": "接下来播放",
+      "np.tab.queue": "播放队列",
       "np.tab.lyrics": "歌词",
       "np.noLyrics": "暂无歌词",
       "np.progress": "播放进度",
@@ -31,8 +40,8 @@
       "np.audioMode": "音频模式",
       "np.mute": "静音",
       "np.volume": "音量",
-      "np.exclusiveMode": "WASAPI 独占模式（点击切回共享）",
-      "np.sharedMode": "共享模式（点击切换独占）",
+      "np.exclusiveMode": "WASAPI 独占模式（单击切换为共享模式）",
+      "np.sharedMode": "共享模式（单击切换为独占模式）",
       "np.removeFromQueue": "从队列移除",
       "np.dragToReorder": "拖动排序",
       "floating.dock": "还原到侧边栏",
@@ -40,10 +49,10 @@
       "title.minimize": "最小化",
       "title.close": "关闭",
       "audio.switchExclusiveTitle": "切换到 WASAPI 独占模式",
-      "audio.switchExclusiveBody": "独占模式将直接占用输出设备，绕过 Windows 音频引擎以获得更低延迟与位完美输出。期间以下功能将不可用：播放中切换输出设备、音频处理 API 选择、系统音量合成器单独控制、其他应用同时发声。是否继续？",
+      "audio.switchExclusiveBody": "独占模式将直接占用输出设备，绕过 Windows 音频引擎，以降低延迟并实现位完美输出。启用后，以下功能将不可用：播放过程中切换输出设备、选择音频处理 API、通过系统音量合成器单独控制本应用音量、其他应用同时播放声音。是否继续？",
       "audio.switchExclusiveConfirm": "切换",
       "audio.switchSharedTitle": "切回共享模式",
-      "audio.switchSharedBody": "将恢复使用 Windows 音频引擎的共享模式播放，重新启用输出设备切换等功能。是否继续？",
+      "audio.switchSharedBody": "将恢复使用 Windows 音频引擎的共享模式播放，并重新启用切换输出设备等功能。是否继续？",
       "audio.switchSharedConfirm": "切回"
     },
     "zh-TW": {
@@ -196,6 +205,7 @@
     }
   };
 
+  /** 翻译键 → 当前语言文本；缺失时回退 zh-CN，再回退到键本身 */
   function t(key, params) {
     var dict = STRINGS[_currentLang] || STRINGS[DEFAULT_LANG];
     var text = dict[key];
@@ -219,7 +229,7 @@
     if (changed) {
       applyToDOM();
       for (var i = 0; i < _listeners.length; i++) {
-        try { _listeners[i](lang); } catch (e) {  }
+        try { _listeners[i](lang); } catch (e) { /* ignore */ }
       }
     }
   }

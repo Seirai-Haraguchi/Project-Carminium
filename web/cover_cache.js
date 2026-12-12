@@ -7,7 +7,6 @@
   var PREFETCH_MARGIN = 4;
   var COVER_POOL_MAX = 96;
   var COLOR_CACHE_MAX = 200;
-  var PREFETCH_CONCURRENCY = 3;
 
   function _isSquareAtTarget(img, size) {
     if (size === 'max' || size === 'original') return false;
@@ -31,6 +30,14 @@
   var _pinned = new Set();
   var _visible = new Set();
   var _reportedColors = new Set();
+  var _colorReportQueue = new Map();
+  var _colorReportTimer = 0;
+  var _prefetchQueue = [];
+  var _prefetchQueued = new Set();
+  var _prefetchActive = 0;
+  var _prefetchGeneration = 0;
+  var PREFETCH_CONCURRENCY = 2;
+  var PREFETCH_QUEUE_MAX = 96;
 
   function _key(trackId, size) {
     return String(trackId) + '\u0000' + (size || COVER_SIZE);
@@ -251,6 +258,9 @@
         if (colors) {
           _colorCache.set(trackId, colors);
           if (!_reportedColors.has(trackId)) {
+            if (_reportedColors.size >= 1000) {
+              _reportedColors.delete(_reportedColors.values().next().value);
+            }
             _reportedColors.add(trackId);
             _reportColors(trackId, colors);
           }
@@ -295,10 +305,22 @@
   }
 
   function _reportColors(trackId, colors) {
+    if (!window.__electronAPI || !window.__electronAPI.invoke) return;
+    _colorReportQueue.set(String(trackId), colors);
+    if (_colorReportTimer) return;
+    _colorReportTimer = setTimeout(_flushColorReports, 1500);
+    if (_colorReportTimer.unref) _colorReportTimer.unref();
+  }
+
+  function _flushColorReports() {
+    _colorReportTimer = 0;
+    if (_colorReportQueue.size === 0) return;
+    var batch = {};
+    _colorReportQueue.forEach(function (colors, trackId) { batch[trackId] = colors; });
+    _colorReportQueue.clear();
     try {
-      if (window.__electronAPI && window.__electronAPI.invoke) {
-        window.__electronAPI.invoke('store_cover_colors', trackId, JSON.stringify(colors));
-      }
+      var request = window.__electronAPI.invoke('store_cover_colors_batch', JSON.stringify(batch));
+      if (request && request.catch) request.catch(function () {});
     } catch (e) {  }
   }
 
@@ -320,24 +342,32 @@
 
   function preload(trackIds, size) {
     if (!trackIds || trackIds.length === 0) return;
-    var toLoad = [];
     for (var i = 0; i < trackIds.length; i++) {
       var id = trackIds[i];
       var key = _key(id, size);
-      if (!_blobCache.has(key) && !_loadingQueue.has(key)) {
-        toLoad.push(id);
+      if (!id || _blobCache.has(key) || _loadingQueue.has(key) || _prefetchQueued.has(key)) continue;
+      if (_prefetchQueue.length >= PREFETCH_QUEUE_MAX) {
+        var old = _prefetchQueue.shift();
+        if (old) _prefetchQueued.delete(old.key);
       }
+      _prefetchQueue.push({ id: id, size: size, key: key });
+      _prefetchQueued.add(key);
     }
-    var idx = 0;
-    function _next() {
-      if (idx >= toLoad.length) return;
-      var id = toLoad[idx++];
-      _loadCover(id, function () {
-        _next();
-      }, size);
-    }
-    for (var c = 0; c < PREFETCH_CONCURRENCY; c++) {
-      _next();
+    _pumpPrefetch();
+  }
+
+  function _pumpPrefetch() {
+    while (_prefetchActive < PREFETCH_CONCURRENCY && _prefetchQueue.length > 0) {
+      var job = _prefetchQueue.shift();
+      _prefetchQueued.delete(job.key);
+      if (_blobCache.has(job.key) || _loadingQueue.has(job.key)) continue;
+      var generation = _prefetchGeneration;
+      _prefetchActive++;
+      _loadCover(job.id, function () {
+        if (generation !== _prefetchGeneration) return;
+        _prefetchActive = Math.max(0, _prefetchActive - 1);
+        _pumpPrefetch();
+      }, job.size);
     }
   }
 
@@ -447,6 +477,10 @@
     });
     _loadingQueue.clear();
     _pendingCallbacks = {};
+    _prefetchQueue.length = 0;
+    _prefetchQueued.clear();
+    _prefetchActive = 0;
+    _prefetchGeneration++;
   }
 
   function clearAll() {
@@ -456,6 +490,10 @@
     _blobCache.clear();
     _loadingQueue.clear();
     _pendingCallbacks = {};
+    _prefetchQueue.length = 0;
+    _prefetchQueued.clear();
+    _prefetchActive = 0;
+    _prefetchGeneration++;
     _pinned.clear();
   }
 

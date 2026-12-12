@@ -11,6 +11,7 @@
  */
 (function () {
   var MAX_ANALYZE_MS = 20 * 60 * 1000;   // 超长（DJ mix）只分析前 20 分钟
+  var MAX_MEM_PROFILES = 8;              // 仅保留当前/下一首和最近几首；完整档案在 SQLite
 
   function hashOf(track) {
     if (!track) return '';
@@ -45,7 +46,26 @@
   };
 
   ProfileClient.prototype.getCached = function (trackId) {
-    return this._mem.get(trackId) || null;
+    var profile = this._mem.get(trackId) || null;
+    if (profile) {
+      this._mem.delete(trackId);
+      this._mem.set(trackId, profile);
+    }
+    return profile;
+  };
+
+  ProfileClient.prototype._remember = function (trackId, profile, retain) {
+    if (!trackId || !profile || retain === false) return;
+    this._mem.delete(trackId);
+    this._mem.set(trackId, profile);
+    while (this._mem.size > MAX_MEM_PROFILES) {
+      this._mem.delete(this._mem.keys().next().value);
+    }
+  };
+
+  ProfileClient.prototype.release = function (trackId) {
+    if (trackId) this._mem.delete(trackId);
+    else this._mem.clear();
   };
 
   ProfileClient.prototype.ensure = function (track, opts) {
@@ -57,7 +77,7 @@
 
     if (trackId && this._mem.has(trackId) && !opts.force) {
       this.stats.cacheHits++;
-      return Promise.resolve(this._mem.get(trackId));
+      return Promise.resolve(this.getCached(trackId));
     }
     if (trackId && this._inflight.has(trackId)) return this._inflight.get(trackId);
 
@@ -77,11 +97,17 @@
       durationMs: track.duration_ms || track.durationMs || 0,
       hash: hashOf(track),
     };
+    var generation = self._generation;
     var p = invoke('analyze_track_profile', trackId, filePath, meta).then(function (profile) {
       if (profile) {
         self.stats.analyzed++;
-        self._mem.set(trackId, profile);
-        self._emit(trackId, profile);
+        // A track skipped before analysis finished is still returned to its
+        // original caller, but should not repopulate the LRU behind our back.
+        var currentGeneration = opts.allowStale || generation === self._generation;
+        if (currentGeneration) {
+          self._remember(trackId, profile, opts.retain);
+          self._emit(trackId, profile);
+        }
       }
       return profile || null;
     }).catch(function (e) {

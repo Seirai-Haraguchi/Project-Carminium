@@ -305,7 +305,7 @@
 
     out.artists = _prefixFirst(
       allArtists.filter(function (a) {
-        return App.utils.matchItem(q, a, [{ text: 'name', key: 'sort_key' }]);
+        return App.utils.matchArtist(q, a);
       }),
       function (a) { return a.name || ''; }, q
     );

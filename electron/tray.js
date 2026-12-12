@@ -5,6 +5,7 @@ const path = require('path');
 const {
   app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, screen, ipcMain,
 } = require('electron');
+const AppDisplayName = require('./app_display_name');
 
 // ── 托盘常驻 + M3E 弹出菜单 ────────────────────────────────────────────────
 // 原生 Tray 菜单（Menu.popup）完全没有样式控制权，只能拿到系统外观。
@@ -47,6 +48,7 @@ class TrayController {
     this._player = player;
     this._settings = settings;
     this._deps = deps || {};
+    this._displayName = AppDisplayName.nameFor(settings.get('app_display_name', 'project'));
 
     this._tray = null;
     this._popup = null;
@@ -157,7 +159,7 @@ class TrayController {
       return;
     }
     this._tray = new Tray(icon);
-    this._tray.setToolTip('Project Carminium');
+    this._tray.setToolTip(this._displayName);
     this._updateTooltip();
 
     this._tray.on('click', () => this._onTrayClick());
@@ -223,7 +225,7 @@ class TrayController {
         this._tray.displayBalloon({
           iconType: 'custom',
           icon: this._trayIcon() || undefined,
-          title: app.getName ? app.getName() : 'Project Carminium',
+          title: this._displayName,
           content: this._hintText(),
           noSound: true,
         });
@@ -234,7 +236,7 @@ class TrayController {
   _hintText() {
     const lang = this._settings.get('language', 'zh-CN');
     const map = {
-      'zh-CN': '程序仍在后台运行。单击托盘图标可以重新打开窗口，右键可以打开菜单。',
+      'zh-CN': '程序仍在后台运行。单击托盘图标可重新打开窗口，右键单击可打开菜单。',
       'zh-TW': '程式仍在背景執行。單擊托盤圖示可以重新開啟視窗，右鍵可以開啟選單。',
       ja: 'アプリはバックグラウンドで動作しています。トレイアイコンをクリックすると再表示できます。',
       en: 'Still running in the background. Click the tray icon to reopen the window, right-click for the menu.',
@@ -248,12 +250,12 @@ class TrayController {
     const p = this._player;
     const track = p && p.currentTrack;
     if (!track) {
-      this._tray.setToolTip('Project Carminium');
+      this._tray.setToolTip(this._displayName);
       return;
     }
     const artist = track.artist || track.album_artist || '';
     const line = artist ? `${track.title} - ${artist}` : String(track.title || '');
-    this._tray.setToolTip(`${line}\nProject Carminium`);
+    this._tray.setToolTip(`${line}\n${this._displayName}`);
   }
 
   // ── 弹出菜单窗口 ─────────────────────────────────────────────────────
@@ -646,7 +648,7 @@ class TrayController {
     const icon = this._trayIcon();
     if (!icon) return;
     this._tray = new Tray(icon);
-    this._tray.setToolTip('Project Carminium');
+    this._tray.setToolTip(this._displayName);
     this._tray.setContextMenu(this._nativeMenu());
   }
 
@@ -675,7 +677,7 @@ class TrayController {
   _labels() {
     const lang = this._settings.get('language', 'zh-CN');
     const dict = {
-      'zh-CN': { prev: '上一首', next: '下一首', play: '播放', pause: '暂停', show: '显示主界面', settings: '设置', quit: '退出 Carminium' },
+      'zh-CN': { prev: '上一首', next: '下一首', play: '播放', pause: '暂停', show: '显示主窗口', settings: '设置', quit: '退出 Carminium' },
       'zh-TW': { prev: '上一首', next: '下一首', play: '播放', pause: '暫停', show: '顯示主介面', settings: '設定', quit: '結束 Carminium' },
       ja: { prev: '前の曲', next: '次の曲', play: '再生', pause: '一時停止', show: 'メイン画面を表示', settings: '設定', quit: 'Carminium を終了' },
       en: { prev: 'Previous', next: 'Next', play: 'Play', pause: 'Pause', show: 'Show main window', settings: 'Settings', quit: 'Quit Carminium' },

@@ -242,6 +242,7 @@
       const target = allArtists.find(function (a) { return a.name === params.artist; });
       if (target) {
         _renderDetail(container, target);
+        if (params.editLinks) _openLinkDialog(target);
         return;
       }
     }
@@ -440,9 +441,9 @@
 
     if (window.App.azIndex) App.azIndex.reset();
 
-    let list = filterStr ? allArtists.filter(a => App.utils.matchItem(filterStr, a, [
-      { text: 'name', key: 'sort_key' },
-    ])) : allArtists;
+    let list = filterStr ? allArtists.filter(function (a) {
+      return App.utils.matchArtist(filterStr, a);
+    }) : allArtists;
 
     if (filterStr) {
       if (_aliasMatchQuery !== filterStr) {
@@ -575,7 +576,7 @@
             avEl.addEventListener('contextmenu', function (e) {
               e.preventDefault();
               e.stopPropagation();
-              App.contextMenu.showArtist(e.clientX, e.clientY, { name: name });
+              App.contextMenu.showArtist(e.clientX, e.clientY, { name: name }, undefined, avEl);
             });
           }
           if (url && avEl) {
@@ -646,8 +647,9 @@
           <h1 class="detail-name">${App.utils.esc(artist.name)}</h1>
           <p class="detail-sub" id="detail-alias" hidden></p>
           <div class="detail-actions">
-            <button class="detail-icon-btn" id="btn-edit-artist" data-i18n-title="artists.editInfo" data-i18n-aria-label="artists.editInfo">
-              <span class="material-symbols-rounded">edit</span>
+            <button class="detail-icon-btn" id="btn-more-artist" aria-haspopup="menu" aria-expanded="false"
+                    data-i18n-title="artists.moreActions" data-i18n-aria-label="artists.moreActions">
+              <span class="material-symbols-rounded">more_vert</span>
             </button>
             <button class="detail-play-btn" id="btn-play-artist">
               <span class="material-symbols-rounded">play_arrow</span><span data-i18n="artists.playAll">播放全部</span>
@@ -693,7 +695,8 @@
       coverArea.addEventListener('contextmenu', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        App.contextMenu.showArtist(e.clientX, e.clientY, artist);
+        App.contextMenu.showArtist(e.clientX, e.clientY, artist, undefined,
+          document.getElementById('detail-avatar') || coverArea);
       });
     }
 
@@ -761,8 +764,34 @@
     document.getElementById('btn-play-artist').addEventListener('click', function () {
       App.backend.play_from_list(JSON.stringify(tracks), 0);
     });
-    var editBtn = document.getElementById('btn-edit-artist');
-    if (editBtn) editBtn.addEventListener('click', function () { _openEditDialog(artist); });
+    // 编辑/链接收进「更多」菜单：沿用正在播放页那一套锚点快照动画，
+    // 菜单从按钮本身弹出、关闭时缩回，避免头部再并排两颗圆按钮。
+    var moreBtn = document.getElementById('btn-more-artist');
+    if (moreBtn) {
+      moreBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (!App.contextMenu || !App.contextMenu.showArtistActions) return;
+        var r = moreBtn.getBoundingClientRect();
+        moreBtn.setAttribute('aria-expanded', 'true');
+        document.addEventListener('context-menu-closed', function () {
+          moreBtn.setAttribute('aria-expanded', 'false');
+        }, { once: true });
+        App.contextMenu.showArtistActions(
+          { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+          artist,
+          moreBtn,
+          [
+            {
+              id: 'edit', icon: 'edit', text: App.i18n.t('artists.editTitle'),
+              onSelect: function () { _openEditDialog(artist); },
+            },
+            {
+              id: 'link', icon: 'link', text: App.i18n.t('artists.linkTitle'),
+              onSelect: function () { _openLinkDialog(artist); },
+            },
+          ]);
+      });
+    }
 
     var likeBtn = document.getElementById('btn-like-artist');
     _likeBtnEl = likeBtn;
@@ -813,7 +842,8 @@
         var m = /url\((['"]?)(.*?)\1\)/.exec(heroEl.style.backgroundImage || '');
         if (m) shown = m[2];
       }
-      App.contextMenu.showArtist(e.clientX, e.clientY, artist, shown || bUrl || aUrl || '');
+      App.contextMenu.showArtist(e.clientX, e.clientY, artist, shown || bUrl || aUrl || '',
+        heroEl || headerEl);
     });
 
     var applyArtistColor = function (imgEl) {
@@ -1019,6 +1049,310 @@
         });
       });
     });
+  }
+
+  // ── 歌手链接 ────────────────────────────────────────────────────────
+  // 后端只保存名称映射；这里的多选、推荐分组与显示名选择都发生在渲染层。
+  function _openLinkDialog(artist) {
+    if (!artist || !artist.name) return;
+    App.utils.call('get_artist_link_candidates', artist.name).then(function (raw) {
+      var data = null;
+      try { data = JSON.parse(raw); } catch (e) { data = null; }
+      if (!data || data.error) {
+        App.utils.toast((data && data.error) || App.i18n.t('artists.linkSaveFailed'));
+        return;
+      }
+      _buildLinkDialog(artist, data);
+    }).catch(function (err) {
+      App.utils.toast(String((err && err.message) || err));
+    });
+  }
+
+  function _buildLinkDialog(artist, data) {
+    var t = function (k, p) { return App.i18n.t(k, p); };
+    var esc = function (v) { return App.utils.esc(String(v == null ? '' : v)); };
+    var current = data.current || { name: artist.name, members: [artist.name], link_id: null };
+    var state = {
+      tab: 'relevant',
+      query: '',
+      selected: new Set(current.members || [current.name]),
+      display: current.name,
+      saving: false,
+    };
+
+    var overlay = document.createElement('div');
+    overlay.className = 'cmd-dialog-overlay';
+    var dlg = document.createElement('div');
+    dlg.className = 'cmd-dialog artist-link-dialog';
+    dlg.innerHTML = `
+      <div class="artist-link-main">
+        <div class="artist-link-left">
+          <div class="cmd-dialog-title">${t('artists.linkTitle')}</div>
+          <p class="artist-link-hint">${t('artists.linkHint')}</p>
+          <div class="artist-link-left-scroll">
+            <div class="settings-group-header">${t('artists.linkSelected')}</div>
+            <div class="ae-chips artist-link-selected" id="al-selected"></div>
+            <div class="settings-group-header">${t('artists.linkDisplayName')}</div>
+            <div class="md-seglist artist-link-display" id="al-display"></div>
+            <p class="artist-edit-status" id="al-status" role="status" hidden></p>
+          </div>
+        </div>
+        <div class="artist-link-right">
+          <div class="md-segbar artist-link-tabs" role="tablist">
+            <button type="button" class="md-segbar-btn active" data-tab="relevant" role="tab" aria-selected="true">${t('artists.linkRelevant')}</button>
+            <button type="button" class="md-segbar-btn" data-tab="all" role="tab" aria-selected="false">${t('artists.linkAll')}</button>
+          </div>
+          <input type="text" id="al-search" class="md-text-input artist-link-search" placeholder="${t('artists.linkSearch')}">
+          <div class="md-seglist artist-link-candidates" id="al-candidates"></div>
+        </div>
+      </div>
+      <div class="cmd-dialog-actions artist-link-actions">
+        <button type="button" class="cmd-dialog-btn artist-link-unlink" id="al-unlink" ${current.link_id ? '' : 'hidden'}>${t('artists.linkUnlink')}</button>
+        <button type="button" class="cmd-dialog-btn cmd-dialog-btn--cancel">${t('common.cancel')}</button>
+        <button type="button" class="cmd-dialog-btn cmd-dialog-btn--confirm">${t('common.save')}</button>
+      </div>
+    `;
+    overlay.appendChild(dlg);
+    document.body.appendChild(overlay);
+    requestAnimationFrame(function () { overlay.classList.add('open'); });
+
+    var selectedEl = dlg.querySelector('#al-selected');
+    var displayEl = dlg.querySelector('#al-display');
+    var candidatesEl = dlg.querySelector('#al-candidates');
+    var searchEl = dlg.querySelector('#al-search');
+    var statusEl = dlg.querySelector('#al-status');
+    var saveBtn = dlg.querySelector('.cmd-dialog-btn--confirm');
+    var unlinkBtn = dlg.querySelector('#al-unlink');
+    var closed = false;
+    var statusTimer = null;
+
+    function flashStatus(msg) {
+      if (!msg) return;
+      statusEl.textContent = msg;
+      statusEl.hidden = false;
+      if (statusTimer) clearTimeout(statusTimer);
+      statusTimer = setTimeout(function () {
+        statusEl.hidden = true;
+        statusEl.textContent = '';
+      }, 2600);
+    }
+
+    function renderSelected() {
+      selectedEl.innerHTML = '';
+      Array.from(state.selected).forEach(function (name) {
+        var chip = document.createElement('span');
+        chip.className = 'ae-chip';
+        chip.innerHTML = esc(name);
+        if (name !== current.name) {
+          var x = document.createElement('button');
+          x.type = 'button';
+          x.className = 'ae-chip-x';
+          x.setAttribute('aria-label', t('common.close'));
+          x.innerHTML = '<span class="material-symbols-rounded">close</span>';
+          x.addEventListener('click', function () {
+            state.selected.delete(name);
+            if (state.display === name) state.display = current.name;
+            renderAll();
+          });
+          chip.appendChild(x);
+        }
+        selectedEl.appendChild(chip);
+      });
+      selectedEl.hidden = state.selected.size === 0;
+    }
+
+    function renderDisplay() {
+      displayEl.innerHTML = '';
+      Array.from(state.selected).forEach(function (name) {
+        var row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'settings-row md-row-btn artist-link-display-row';
+        row.setAttribute('aria-selected', String(state.display === name));
+        row.innerHTML =
+          '<span class="settings-row-body"><span class="settings-row-label">' + esc(name) + '</span></span>' +
+          '<span class="settings-row-trailing"><span class="material-symbols-rounded">' +
+          (state.display === name ? 'radio_button_checked' : 'radio_button_unchecked') + '</span></span>';
+        row.addEventListener('click', function () {
+          state.display = name;
+          renderDisplay();
+        });
+        displayEl.appendChild(row);
+      });
+    }
+
+    function reasonLabel(reason) {
+      var key = {
+        alias: 'artists.linkReasonAlias',
+        name: 'artists.linkReasonName',
+        album: 'artists.linkReasonAlbum',
+        popular: 'artists.linkReasonPopular',
+      }[reason];
+      return key ? t(key) : '';
+    }
+
+    function renderCandidates() {
+      candidatesEl.innerHTML = '';
+      var q = state.query.trim().toLowerCase();
+      var suggested = new Set(data.suggested || []);
+      var list = (data.candidates || []).filter(function (c) {
+        if (state.tab === 'relevant' && !suggested.has(c.name)) return false;
+        if (!q) return true;
+        return [c.name].concat(c.members || []).some(function (n) {
+          return String(n).toLowerCase().includes(q);
+        });
+      });
+      if (!list.length) {
+        var empty = document.createElement('p');
+        empty.className = 'ae-empty artist-link-empty';
+        empty.textContent = t('artists.linkNoCandidates');
+        candidatesEl.appendChild(empty);
+        return;
+      }
+      list.forEach(function (c) {
+        var members = c.members || [c.name];
+        var selected = members.every(function (n) { return state.selected.has(n); });
+        var row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'settings-row md-row-btn artist-link-candidate';
+        row.setAttribute('aria-selected', String(selected));
+        var reasons = (c.reasons || []).map(reasonLabel).filter(Boolean);
+        var sub = [t('music.trackCount', { count: c.track_count || 0 })]
+          .concat(reasons).join(' · ');
+        row.innerHTML =
+          '<span class="settings-row-icon artist-link-initial">' + esc(App.utils.initial(c.name)) + '</span>' +
+          '<span class="settings-row-body">' +
+            '<span class="settings-row-label">' + esc(c.name) + '</span>' +
+            '<span class="settings-row-sub">' + esc(sub) + '</span>' +
+          '</span>' +
+          '<span class="settings-row-trailing"><span class="material-symbols-rounded">' +
+          (selected ? 'check_box' : 'check_box_outline_blank') + '</span></span>';
+        row.addEventListener('click', function () {
+          if (selected) {
+            members.forEach(function (n) {
+              if (n !== current.name) state.selected.delete(n);
+            });
+          } else {
+            var add = members.filter(function (n) { return !state.selected.has(n); });
+            if (state.selected.size + add.length > 3) {
+              flashStatus(t('artists.linkTooMany'));
+              return;
+            }
+            add.forEach(function (n) { state.selected.add(n); });
+          }
+          if (!state.selected.has(state.display)) state.display = current.name;
+          renderAll();
+        });
+        candidatesEl.appendChild(row);
+      });
+    }
+
+    function syncActions() {
+      saveBtn.disabled = state.selected.size < 2 || state.selected.size > 3 || state.saving;
+      saveBtn.style.opacity = saveBtn.disabled ? '0.5' : '';
+      unlinkBtn.hidden = !current.link_id;
+    }
+
+    function renderAll() {
+      renderSelected();
+      renderDisplay();
+      renderCandidates();
+      syncActions();
+    }
+
+    function close() {
+      if (closed) return;
+      closed = true;
+      overlay.classList.remove('open');
+      document.removeEventListener('keydown', onKey);
+      setTimeout(function () {
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      }, 180);
+    }
+
+    function refreshAndOpen(name) {
+      App.refreshLibraryCache().then(function () {
+        App.prefetchArtistImages();
+        App.prefetchArtistAliases();
+        if (App.navigate) App.navigate('artists', { artist: name });
+      });
+    }
+
+    function save() {
+      if (saveBtn.disabled) return;
+      if (state.selected.size < 2) { flashStatus(t('artists.linkNeedTwo')); return; }
+      state.saving = true;
+      syncActions();
+      App.utils.call('save_artist_link', JSON.stringify({
+        members: Array.from(state.selected),
+        name: state.display,
+      })).then(function (raw) {
+        var res = null;
+        try { res = JSON.parse(raw); } catch (e) { res = null; }
+        if (!res || !res.ok) {
+          state.saving = false;
+          syncActions();
+          flashStatus((res && res.error) || t('artists.linkSaveFailed'));
+          return;
+        }
+        close();
+        App.utils.toast(t('artists.linkSaved'));
+        refreshAndOpen(res.link.name);
+      }).catch(function (err) {
+        state.saving = false;
+        syncActions();
+        flashStatus(String((err && err.message) || err));
+      });
+    }
+
+    function unlink() {
+      if (!current.link_id || state.saving) return;
+      state.saving = true;
+      syncActions();
+      App.utils.call('delete_artist_link', current.link_id).then(function (raw) {
+        var res = null;
+        try { res = JSON.parse(raw); } catch (e) { res = null; }
+        if (!res || !res.ok) {
+          state.saving = false;
+          syncActions();
+          flashStatus((res && res.error) || t('artists.linkSaveFailed'));
+          return;
+        }
+        close();
+        App.utils.toast(t('artists.linkUnlinked'));
+        refreshAndOpen(current.name);
+      }).catch(function (err) {
+        state.saving = false;
+        syncActions();
+        flashStatus(String((err && err.message) || err));
+      });
+    }
+
+    function onKey(e) {
+      if (e.key === 'Escape') close();
+      else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save();
+    }
+
+    dlg.querySelectorAll('.artist-link-tabs .md-segbar-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.tab = btn.dataset.tab;
+        dlg.querySelectorAll('.artist-link-tabs .md-segbar-btn').forEach(function (b) {
+          var active = b === btn;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        renderCandidates();
+      });
+    });
+    searchEl.addEventListener('input', function () {
+      state.query = searchEl.value;
+      renderCandidates();
+    });
+    saveBtn.addEventListener('click', save);
+    unlinkBtn.addEventListener('click', unlink);
+    dlg.querySelector('.cmd-dialog-btn--cancel').addEventListener('click', close);
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+    document.addEventListener('keydown', onKey);
+    renderAll();
   }
 
   // ── 编辑艺人信息 ────────────────────────────────────────────────────
@@ -1626,16 +1960,19 @@
           '<p class="album-meta">' + (album.year || '?') + ' · ' + App.i18n.t('albums.trackCountShort', { count: album.track_count }) + '</p>' +
         '</div>';
 
+      var rawAlbumArtist = (album.tracks && album.tracks[0])
+        ? (album.tracks[0].album_artist || album.tracks[0].artist || '')
+        : _currentArtistName;
       card._albumData = {
         album: album.name,
-        album_artist: _currentArtistName,
+        album_artist: rawAlbumArtist,
         cover_track_id: album.cover_track_id,
         year: album.year,
         track_count: album.track_count,
       };
 
       card.addEventListener('click', function () {
-        App.navigate('albums', { album: album.name, album_artist: _currentArtistName });
+        App.navigate('albums', { album: album.name, album_artist: rawAlbumArtist });
       });
       frag.appendChild(card);
     });

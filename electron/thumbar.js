@@ -159,7 +159,7 @@ class ThumbarController {
 
     const likeBtn = {
       icon: isLiked ? icons.liked : icons.like,
-      tooltip: isLiked ? '取消喜欢' : '喜欢',
+      tooltip: isLiked ? '取消收藏' : '收藏',
       click: act(() => { if (player) player.toggleLiked(); }),
     };
     const prevBtn = {
