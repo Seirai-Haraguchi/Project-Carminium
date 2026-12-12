@@ -204,8 +204,8 @@
         if (splash) {
           splash.innerHTML =
             '<span class="material-symbols-rounded splash-icon" style="color:var(--md-error)">error</span>' +
-            '<p class="splash-text">后端连接超时</p>' +
-            '<p style="font-size:12px;color:var(--md-on-surface-variant);margin-top:8px">后端 API 不可用，请重启应用</p>';
+            '<p class="splash-text">连接后端服务超时</p>' +
+            '<p style="font-size:12px;color:var(--md-on-surface-variant);margin-top:8px">后端 API 不可用，请重新启动应用。</p>';
         }
       }
     }
@@ -263,7 +263,7 @@
     _silenceAudio.volume = 0;
     _silenceAudio.style.display = 'none';
     _silenceAudio.setAttribute('aria-hidden', 'true');
-    _silenceAudio.title = 'Project Carminium';
+    _silenceAudio.title = (window.App && window.App.appIdentity ? window.App.appIdentity.getName() : 'Project Carminium');
     document.body.appendChild(_silenceAudio);
 
     return _silenceAudio;
@@ -333,7 +333,7 @@
   function setupMediaSession() {
     if (!('mediaSession' in navigator)) return;
 
-    document.title = 'Project Carminium';
+    document.title = (window.App && window.App.appIdentity ? window.App.appIdentity.getName() : 'Project Carminium');
 
     _getSilenceAudio();
 

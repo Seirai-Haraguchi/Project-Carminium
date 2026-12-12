@@ -313,6 +313,31 @@
             App.pages.music.releaseLibraryViewMemory();
           }
           App.refreshLibraryCache().then(function () {
+            var trackById = new Map((App.state.allTracks || []).map(function (t) { return [t.id, t]; }));
+            function patchTrackDisplay(track) {
+              if (!track || !track.id) return track;
+              var fresh = trackById.get(track.id);
+              if (!fresh) return track;
+              return Object.assign({}, track, {
+                artist: fresh.artist,
+                artists: fresh.artists,
+                artist_sort_key: fresh.artist_sort_key,
+                metadata_artist: fresh.metadata_artist,
+                display_album_artist: fresh.display_album_artist,
+                artist_link_id: fresh.artist_link_id,
+                artist_link_name: fresh.artist_link_name,
+                artist_link_members: fresh.artist_link_members,
+              });
+            }
+            var prevArtist = App.state.currentTrack ? App.state.currentTrack.artist : '';
+            App.state.currentTrack = patchTrackDisplay(App.state.currentTrack);
+            App.state.queue = (App.state.queue || []).map(patchTrackDisplay);
+            if (App.nowPlaying) {
+              if (prevArtist !== (App.state.currentTrack ? App.state.currentTrack.artist : '')) {
+                App.nowPlaying.updateTrack(App.state.currentTrack);
+              }
+              App.nowPlaying.updateQueue(App.state.queue, App.state.currentQueueIndex);
+            }
             App.prefetchArtistImages();
             App.prefetchArtistAliases();
             var _c = document.getElementById('page-container');
@@ -362,6 +387,10 @@
           try {
             var s = JSON.parse(sjson);
 
+            if (s.app_display_name !== undefined && App.appIdentity) {
+              App.appIdentity.apply(s.app_display_name);
+            }
+
             if (s.wasapi_exclusive !== undefined) {
               App.state.isExclusive = !!s.wasapi_exclusive;
             }
@@ -382,6 +411,34 @@
             if (s.mini_player_lyrics !== undefined && App.nowPlaying &&
                 App.nowPlaying.refreshMiniLyrics) {
               App.nowPlaying.refreshMiniLyrics(s.mini_player_lyrics !== false);
+            }
+
+            // 歌词排版类设置：设置页、正在播放弹层、其它窗口都可能改，
+            // 落盘后统一在这里回灌，避免只有某一处本地应用、其余视图停在旧值。
+            if (s.lyrics_progressive_blur !== undefined && App.nowPlaying &&
+                App.nowPlaying.refreshProgressiveBlur) {
+              App.nowPlaying.refreshProgressiveBlur(!!s.lyrics_progressive_blur);
+            }
+
+            if (s.lyrics_center !== undefined && App.nowPlaying &&
+                App.nowPlaying.refreshLyricsCenter) {
+              App.nowPlaying.refreshLyricsCenter(!!s.lyrics_center);
+            }
+
+            if (s.lyrics_font_size !== undefined && App.nowPlaying &&
+                App.nowPlaying.refreshLyricsFontSize) {
+              App.nowPlaying.refreshLyricsFontSize(s.lyrics_font_size);
+            }
+
+            // 桌面歌词：入口在标题栏。开关也可能由桌面歌词窗自己的工具条改动，
+            // 广播回来后把标题栏按钮与设置页子项拉回真实状态。
+            if (s.desktop_lyrics !== undefined) {
+              if (App.titlebar && App.titlebar.syncDesktopLyrics) {
+                App.titlebar.syncDesktopLyrics(!!s.desktop_lyrics);
+              }
+              if (App.pages && App.pages.settings && App.pages.settings.onDesktopLyricsChanged) {
+                App.pages.settings.onDesktopLyricsChanged(!!s.desktop_lyrics);
+              }
             }
 
             if (s.np_background_mode !== undefined && App.nowPlaying &&
@@ -551,7 +608,7 @@
       splash.innerHTML =
         '<span class="material-symbols-rounded splash-icon" style="color:var(--md-error)">error</span>' +
         '<p class="splash-text">' + msg + '</p>' +
-        '<p style="font-size:12px;color:var(--md-on-surface-variant);margin-top:8px">请检查后端是否正常运行</p>';
+        '<p style="font-size:12px;color:var(--md-on-surface-variant);margin-top:8px">请检查后端服务是否正在运行。</p>';
     }
   }
 
@@ -790,6 +847,8 @@
       if (App.i18n && settings.language) {
         App.i18n.init(settings.language);
       }
+
+      if (App.appIdentity) App.appIdentity.apply(settings.app_display_name);
 
       App.state.isExclusive = !!settings.wasapi_exclusive;
 

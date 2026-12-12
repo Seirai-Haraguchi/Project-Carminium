@@ -10,17 +10,17 @@
   var I18N = {
     'zh-CN': {
       empty: '尚未播放任何曲目',
-      emptySub: '回到主界面挑一首开始',
+      emptySub: '请从主窗口中选择一首曲目',
       prev: '上一首',
       next: '下一首',
       play: '播放',
       pause: '暂停',
-      like: '喜欢这首',
-      liked: '取消喜欢',
-      show: '显示主界面',
+      like: '收藏此曲目',
+      liked: '取消收藏',
+      show: '显示主窗口',
       settings: '设置',
       quit: '退出 Carminium',
-      unknownArtist: '未知艺人',
+      unknownArtist: '未知艺术家',
     },
     'zh-TW': {
       empty: '尚未播放任何曲目',
@@ -80,9 +80,8 @@
     },
   };
 
-  var JP_UI_FAMILY = 'Carminium JP UI';
-  var JP_UI_DEFAULT_STACK = ['Yu Gothic UI', 'Yu Gothic', 'Hiragino Kaku Gothic ProN', 'Meiryo', 'MS PGothic'];
-  var JP_UI_UNICODE_RANGE = 'U+3040-309F, U+30A0-30FF, U+31F0-31FF, U+FF66-FF9D';
+  var JP_KANA_RE = /[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9D]/;
+  var JP_UI_DEFAULT_STACK = ['Yu Gothic UI', 'Yu Gothic', 'Hiragino Kaku Gothic ProN', 'Meiryo', 'MS PGothic', 'sans-serif'];
 
   var state = null;
   var lang = 'zh-CN';
@@ -127,8 +126,8 @@
   // ── 字体：跟随主程序的界面字体设置 ───────────────────────────────────
   // 托盘窗口是独立 origin，主界面写在 <html> 上的 --ui-font 传不过来，
   // 主进程把设置一起下发，这里照 web/pages/utils.js 的口径重放一遍。
-
-  var jpStyleEl = null;
+  // 日语字段字体同样是「字段里出现假名 → 整段换日文字体」，命中字段挂
+  // .jp-ui-kana（规则在 style.css），字体族走 --jp-ui-font-stack。
 
   function splitFontFamilies(list) {
     return String(list || '')
@@ -143,26 +142,23 @@
     if (ui) root.style.setProperty('--ui-font', ui);
     else root.style.removeProperty('--ui-font');
 
-    if (!jpStyleEl) {
-      jpStyleEl = document.createElement('style');
-      jpStyleEl.id = 'jp-ui-font-face';
-      (document.head || root).appendChild(jpStyleEl);
-    }
-    var enabled = !!next.jpFont;
-    root.classList.toggle('jp-ui-font', enabled);
-    if (!enabled) {
-      jpStyleEl.textContent = '';
-      return;
-    }
     var families = splitFontFamilies(next.jpFontList);
     if (!families.length) families = JP_UI_DEFAULT_STACK;
-    var src = families.map(function (f) {
-      return "local('" + f.replace(/[\\']/g, '') + "')";
-    }).join(', ');
-    jpStyleEl.textContent =
-      '@font-face { font-family: "' + JP_UI_FAMILY + '"; font-style: normal;' +
-      ' font-weight: 100 900; src: ' + src + ';' +
-      ' unicode-range: ' + JP_UI_UNICODE_RANGE + '; }';
+    root.style.setProperty('--jp-ui-font-stack', families.join(', '));
+    root.classList.toggle('jp-ui-font', !!next.jpFont);
+  }
+
+  // 托盘内容不多，每次更新整份扫一遍即可
+  function markKanaFields() {
+    var nodes = shell.querySelectorAll('*');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var has = false;
+      for (var n = el.firstChild; n; n = n.nextSibling) {
+        if (n.nodeType === 3 && JP_KANA_RE.test(n.nodeValue)) { has = true; break; }
+      }
+      el.classList.toggle('jp-ui-kana', has);
+    }
   }
 
   // ── 结构 ─────────────────────────────────────────────────────────────
@@ -422,6 +418,7 @@
       }
     }
 
+    markKanaFields();
     measureSoon();
   }
 

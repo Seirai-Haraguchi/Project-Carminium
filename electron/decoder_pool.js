@@ -80,24 +80,27 @@ class DecoderPool {
       }
     };
 
+    const entry = { proc, onData, pendingBuf, channels, frameBytes, settled: false };
+    const settle = (err) => {
+      if (entry.settled) return;
+      entry.settled = true;
+      if (this._slots[slot] === entry) this._slots[slot] = null;
+      this._activeCount = Math.max(0, this._activeCount - 1);
+      if (err) {
+        console.error('[decoder_pool] ffmpeg error (' + slot + '):', err.message);
+        if (onError) onError(err);
+        else if (onFinished) onFinished();
+      } else if (onFinished) {
+        onFinished();
+      }
+    };
+
     proc.stdout.on('data', onData);
     proc.stderr.on('data', () => {});
+    proc.on('close', () => settle(null));
+    proc.on('error', (e) => settle(e));
 
-    proc.on('close', () => {
-      this._slots[slot] = null;
-      this._activeCount--;
-      if (onFinished) onFinished();
-    });
-
-    proc.on('error', (e) => {
-      console.error('[decoder_pool] ffmpeg error (' + slot + '):', e.message);
-      this._slots[slot] = null;
-      this._activeCount--;
-      if (onError) onError(e);
-      else if (onFinished) onFinished();
-    });
-
-    this._slots[slot] = { proc, onData, pendingBuf, channels, frameBytes };
+    this._slots[slot] = entry;
     this._activeCount++;
   }
 
@@ -114,7 +117,7 @@ class DecoderPool {
     const proc = nextSlot.proc;
     const frameBytes = nextSlot.frameBytes || 4;
     proc.stdout.removeAllListeners('data');
-    proc.stdout.on('data', (chunk) => {
+    const onData = (chunk) => {
       let buf = chunk;
       if (nextSlot.pendingBuf.buf.length > 0) {
         buf = Buffer.concat([nextSlot.pendingBuf.buf, chunk]);
@@ -124,25 +127,32 @@ class DecoderPool {
       if (alignedLen > 0) {
         onPcmData(new Float32Array(buf.buffer, buf.byteOffset, alignedLen / 4));
       }
-    });
+    };
+    proc.stdout.on('data', onData);
+
+    let settled = false;
+    const settle = (err) => {
+      if (settled) return;
+      settled = true;
+      nextSlot.settled = true;
+      if (this._slots.main === nextSlot) this._slots.main = null;
+      this._activeCount = Math.max(0, this._activeCount - 1);
+      if (err) {
+        console.error('[decoder_pool] ffmpeg error (main, promoted):', err.message);
+        if (onError) onError(err);
+        else if (onFinished) onFinished();
+      } else if (onFinished) {
+        onFinished();
+      }
+    };
 
     proc.removeAllListeners('close');
-    proc.on('close', () => {
-      this._slots.main = null;
-      this._activeCount--;
-      if (onFinished) onFinished();
-    });
-
+    proc.on('close', () => settle(null));
     proc.removeAllListeners('error');
-    proc.on('error', (e) => {
-      console.error('[decoder_pool] ffmpeg error (main, promoted):', e.message);
-      this._slots.main = null;
-      this._activeCount--;
-      if (onError) onError(e);
-      else if (onFinished) onFinished();
-    });
+    proc.on('error', (e) => settle(e));
 
-    this._slots.main = { proc, onData: nextSlot.onData, pendingBuf: nextSlot.pendingBuf, channels: nextSlot.channels, frameBytes };
+    nextSlot.onData = onData;
+    this._slots.main = nextSlot;
     this._slots.next = null;
     return true;
   }
@@ -187,6 +197,7 @@ class DecoderPool {
       s.proc.removeAllListeners('error');
     } catch (_) {}
     try { s.proc.kill('SIGKILL'); } catch (_) {}
+    s.settled = true;
     this._slots[slot] = null;
     this._activeCount = Math.max(0, this._activeCount - 1);
   }

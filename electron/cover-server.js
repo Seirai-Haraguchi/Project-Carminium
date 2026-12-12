@@ -56,7 +56,7 @@ function _getSharp() {
   if (_sharpModule === undefined) {
     try {
       _sharpModule = require('sharp');
-      _sharpModule.cache({ memory: 8, files: 0, items: 30 });
+      _sharpModule.cache({ memory: 4, files: 0, items: 16 });
       _sharpModule.concurrency(1);
     } catch (e) {
       _sharpModule = null;
@@ -67,7 +67,10 @@ function _getSharp() {
 }
 
 const _resizeCache = new Map();
-const RESIZE_CACHE_MAX = 80;
+const _resizeInflight = new Map();
+const RESIZE_CACHE_MAX = 40;
+const RESIZE_CACHE_MAX_BYTES = 12 * 1024 * 1024;
+let _resizeCacheBytes = 0;
 
 function _parseSizeFromUrl(reqUrl) {
   try {
@@ -76,6 +79,16 @@ function _parseSizeFromUrl(reqUrl) {
     return s || null;
   } catch (e) {
     return null;
+  }
+}
+
+function _evictResizeCache() {
+  while (_resizeCache.size > RESIZE_CACHE_MAX || _resizeCacheBytes > RESIZE_CACHE_MAX_BYTES) {
+    const first = _resizeCache.keys().next().value;
+    if (first === undefined) break;
+    const old = _resizeCache.get(first);
+    _resizeCacheBytes -= old ? old.length : 0;
+    _resizeCache.delete(first);
   }
 }
 
@@ -88,28 +101,41 @@ async function _resizeCover(buffer, keyId, sizeStr) {
 
   const cacheKey = keyId + ':' + n;
   const cached = _resizeCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    _resizeCache.delete(cacheKey);
+    _resizeCache.set(cacheKey, cached);
+    return cached;
+  }
+  if (_resizeInflight.has(cacheKey)) return _resizeInflight.get(cacheKey);
 
   const sharp = _getSharp();
   if (!sharp) return buffer;
 
-  try {
-    const out = await sharp(buffer, { failOn: 'none' })
-      .resize(n, n, { fit: 'inside', withoutEnlargement: true })
-      .jpeg({ quality: 85, mozjpeg: true })
-      .toBuffer();
-    if (out && out.length > 0) {
-      if (_resizeCache.size >= RESIZE_CACHE_MAX) {
-        const first = _resizeCache.keys().next().value;
-        if (first !== undefined) _resizeCache.delete(first);
+  const job = (async () => {
+    try {
+      const out = await sharp(buffer, { failOn: 'none' })
+        .resize(n, n, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 85, mozjpeg: true })
+        .toBuffer();
+      if (out && out.length > 0) {
+        const previous = _resizeCache.get(cacheKey);
+        if (previous) _resizeCacheBytes -= previous.length;
+        _resizeCache.set(cacheKey, out);
+        _resizeCacheBytes += out.length;
+        _evictResizeCache();
+        return out;
       }
-      _resizeCache.set(cacheKey, out);
-      return out;
+    } catch (e) {
+      console.warn('[cover-server] 封面缩放失败:', keyId, e && e.message);
     }
-  } catch (e) {
-    console.warn('[cover-server] 封面缩放失败:', keyId, e && e.message);
+    return buffer;
+  })();
+  _resizeInflight.set(cacheKey, job);
+  try {
+    return await job;
+  } finally {
+    _resizeInflight.delete(cacheKey);
   }
-  return buffer;
 }
 
 class CoverHTTPServer {
@@ -148,6 +174,7 @@ class CoverHTTPServer {
 
   clearResizeCache() {
     _resizeCache.clear();
+    _resizeCacheBytes = 0;
   }
 
   get baseUrl() {
@@ -1964,6 +1991,59 @@ class CoverHTTPServer {
       if (names.length >= 50) break;
     }
     this._sendImage(res, Buffer.from(JSON.stringify(names), 'utf-8'), method, 'application/json; charset=utf-8');
+  }
+
+  /**
+   * 供主进程推荐歌手链接复用：覆盖层 → 磁盘缓存 → 网络抓取。
+   * 与 /artist-aliases/ 同一套缓存口径，但不直接写 HTTP 响应。
+   */
+  async getArtistAliases(name) {
+    const norm = (name || '').trim();
+    if (!norm) return [];
+    const ov = this._artistOverride(norm);
+    if (ov && Array.isArray(ov.aliases)) return ov.aliases.slice();
+
+    const key = crypto.createHash('md5').update(norm.toLowerCase()).digest('hex');
+    const cacheFile = path.join(this._getArtistImageCacheDir(), key + '.alias.json');
+    if (fs.existsSync(cacheFile)) {
+      try {
+        const obj = JSON.parse(fs.readFileSync(cacheFile, 'utf-8'));
+        if (obj && Array.isArray(obj.aliases)) return obj.aliases.slice();
+      } catch (e) {  }
+    }
+    if (this._artistMissFresh(cacheFile)) return [];
+
+    if (!this._artistInflight) this._artistInflight = {};
+    const inflightKey = 'alias:' + key;
+    if (this._artistInflight[inflightKey]) {
+      try {
+        const buf = await this._artistInflight[inflightKey];
+        if (buf) return (JSON.parse(buf.toString('utf-8')).aliases || []).slice();
+      } catch (e) {  }
+      return [];
+    }
+    this._artistInflight[inflightKey] = (async () => {
+      let aliases = null;
+      try { aliases = await this._fetchArtistAliases(norm); } catch (e) {  }
+      try {
+        if (aliases && aliases.length) {
+          fs.writeFileSync(cacheFile, JSON.stringify({ name: norm, aliases }), 'utf-8');
+          try { fs.unlinkSync(cacheFile + '.miss'); } catch (e) {  }
+          this._aliasIndex = null;
+        } else {
+          fs.writeFileSync(cacheFile + '.miss', String(Date.now()));
+        }
+      } catch (e) {  }
+      return JSON.stringify({ name: norm, aliases: aliases || [] });
+    })();
+    try {
+      const jsonStr = await this._artistInflight[inflightKey];
+      return (JSON.parse(jsonStr).aliases || []).slice();
+    } catch (e) {
+      return [];
+    } finally {
+      delete this._artistInflight[inflightKey];
+    }
   }
 
   async _handleArtistAliases(req, res, name, method) {

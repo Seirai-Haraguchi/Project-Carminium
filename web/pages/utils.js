@@ -186,22 +186,97 @@
   }
 
   // ── 日语字段字体 ──────────────────────────────────────────────
-  // 规则与「日语歌词字体」一致：字体族取 lyrics_jp_font（留空则用默认日文
-  // 字体栈），判定依据是假名区段。实现方式是把该字体族注册成一个只覆盖假名
-  // 区段的 @font-face，挂在 --ui-font 之前：含假名的字符自动落到日语字体，
-  // 其余字符继续走界面字体，不需要逐个 DOM 打标记。
-  var JP_UI_FAMILY = 'Carminium JP UI';
-  var JP_UI_DEFAULT_STACK = ['Yu Gothic UI', 'Yu Gothic', 'Hiragino Kaku Gothic ProN', 'Meiryo', 'MS PGothic'];
-  var JP_UI_UNICODE_RANGE = 'U+3040-309F, U+30A0-30FF, U+31F0-31FF, U+FF66-FF9D';
+  // 规则与「日语歌词字体」一致：字段里出现假名 → 整个字段换成日文字体。
+  // 不能靠「@font-face + 假名 unicode-range」：那样只替换假名字形，日文歌名
+  // 里的汉字仍是中文字体，一行字会一半日文一半中文；而且 local() 只认字体
+  // 的完整名/PostScript 名，界面里常见的 'Yu Gothic UI' 这类族名根本注册
+  // 不上，实际等于开关没生效。这里改为给命中假名的字段挂 .jp-ui-kana，
+  // 字体族通过 --jp-ui-font-stack 下发，汉字和假名一起换。
+  // 观察器只盯新增节点与文本变化，未开启时完全停用。
+  var JP_KANA_RE = /[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9D]/;
+  var JP_KANA_CLASS = 'jp-ui-kana';
+  var JP_KANA_SKIP = '.np-lyrics, .mini-lrc, script, style, textarea';
+  var JP_UI_DEFAULT_STACK = ['Yu Gothic UI', 'Yu Gothic', 'Hiragino Kaku Gothic ProN', 'Meiryo', 'MS PGothic', 'sans-serif'];
   var _jpUiEnabled = false;
   var _jpUiFont = '';
-  var _jpUiStyleEl = null;
+  var _jpKanaObserver = null;
+  var _jpKanaQueue = [];
+  var _jpKanaRaf = 0;
 
   function _splitFontFamilies(list) {
     return String(list || '')
       .split(',')
       .map(function (f) { return f.trim().replace(/^['"]+|['"]+$/g, '').trim(); })
       .filter(Boolean);
+  }
+
+  function _hasDirectKana(el) {
+    for (var n = el.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 3 && JP_KANA_RE.test(n.nodeValue)) return true;
+    }
+    return false;
+  }
+
+  function _skipJpKana(el) {
+    return !!(el.closest && el.closest(JP_KANA_SKIP));
+  }
+
+  function _markJpKanaEl(el) {
+    if (!el || el.nodeType !== 1 || _skipJpKana(el)) return;
+    el.classList.toggle(JP_KANA_CLASS, _hasDirectKana(el));
+  }
+
+  function _markJpKanaTree(root) {
+    if (!root || root.nodeType !== 1 || _skipJpKana(root)) return;
+    _markJpKanaEl(root);
+    if (!root.firstElementChild) return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: function (node) {
+        return _skipJpKana(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    var node;
+    while ((node = walker.nextNode())) _markJpKanaEl(node);
+  }
+
+  function _flushJpKanaMarks() {
+    _jpKanaRaf = 0;
+    var records = _jpKanaQueue;
+    _jpKanaQueue = [];
+    for (var i = 0; i < records.length; i++) {
+      var rec = records[i];
+      var target = rec.target;
+      if (!target) continue;
+      if (rec.type === 'characterData') {
+        _markJpKanaEl(target.parentElement);
+        continue;
+      }
+      if (target.nodeType === 1) _markJpKanaEl(target);
+      var added = rec.addedNodes;
+      for (var j = 0; j < added.length; j++) {
+        var node = added[j];
+        if (node.nodeType === 1) _markJpKanaTree(node);
+        else if (node.nodeType === 3 && node.parentElement) _markJpKanaEl(node.parentElement);
+      }
+    }
+  }
+
+  function _stopJpKanaObserver() {
+    if (_jpKanaObserver) {
+      _jpKanaObserver.disconnect();
+      _jpKanaObserver = null;
+    }
+    if (_jpKanaRaf) {
+      cancelAnimationFrame(_jpKanaRaf);
+      _jpKanaRaf = 0;
+    }
+    _jpKanaQueue = [];
+  }
+
+  function _clearJpKanaMarks() {
+    _stopJpKanaObserver();
+    var marked = document.querySelectorAll('.' + JP_KANA_CLASS);
+    for (var i = 0; i < marked.length; i++) marked[i].classList.remove(JP_KANA_CLASS);
   }
 
   // enabled / fontList 传 null/undefined 表示「保持原值」，便于只更新其中一项
@@ -211,27 +286,27 @@
     var root = document.documentElement;
     if (!root) return;
 
-    if (!_jpUiStyleEl) {
-      _jpUiStyleEl = document.createElement('style');
-      _jpUiStyleEl.id = 'jp-ui-font-face';
-      (document.head || root).appendChild(_jpUiStyleEl);
-    }
-
-    root.classList.toggle('jp-ui-font', _jpUiEnabled);
-    if (!_jpUiEnabled) {
-      _jpUiStyleEl.textContent = '';
-      return;
-    }
-
     var families = _splitFontFamilies(_jpUiFont);
     if (!families.length) families = JP_UI_DEFAULT_STACK;
-    var src = families.map(function (f) {
-      return "local('" + f.replace(/[\\']/g, '') + "')";
-    }).join(', ');
-    _jpUiStyleEl.textContent =
-      '@font-face { font-family: "' + JP_UI_FAMILY + '"; font-style: normal;' +
-      ' font-weight: 100 900; src: ' + src + ';' +
-      ' unicode-range: ' + JP_UI_UNICODE_RANGE + '; }';
+    root.style.setProperty('--jp-ui-font-stack', families.join(', '));
+    root.classList.toggle('jp-ui-font', _jpUiEnabled);
+
+    if (!_jpUiEnabled) {
+      _clearJpKanaMarks();
+      return;
+    }
+    if (!document.body) return;
+    _markJpKanaTree(document.body);
+    if (!_jpKanaObserver) {
+      _jpKanaObserver = new MutationObserver(function (records) {
+        if (!_jpUiEnabled) return;
+        for (var i = 0; i < records.length; i++) _jpKanaQueue.push(records[i]);
+        // 最小化时 rAF 不跑，直接处理，避免队列一直堆积
+        if (document.hidden) { _flushJpKanaMarks(); return; }
+        if (!_jpKanaRaf) _jpKanaRaf = requestAnimationFrame(_flushJpKanaMarks);
+      });
+      _jpKanaObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
   };
 
   // 取色规范版本：'2021'（Material You 原始规范）或 '2025'（Material 3 Expressive）。
@@ -243,11 +318,17 @@
     utils.pushThemePalette(rgb);
   };
 
-  // 把当前内联的 --md-* 令牌打包发给主进程（托盘弹出菜单用）
-  utils.pushThemePalette = function(rgb) {
+  // 把当前内联的 --md-* 令牌打包发给主进程（托盘弹出菜单 / 桌面歌词用）。
+  // reset=true 表示「内联令牌已全部撤回」：推 vars:null，让独立窗口把上一套
+  // 封面取色撤掉，回到自己的 CSS 基线，而不是停在旧颜色上。
+  utils.pushThemePalette = function(rgb, reset) {
     try {
       var ea = window.__electronAPI;
       if (!ea || !ea.sendThemePalette) return;
+      if (reset) {
+        ea.sendThemePalette(JSON.stringify({ vars: null, rgb: null }));
+        return;
+      }
       var root = document.documentElement;
       var vars = {};
       for (var i = 0; i < root.style.length; i++) {
@@ -279,6 +360,9 @@
         '--md-outline-variant-vd',
       ];
       for (var pi = 0; pi < props.length; pi++) root.style.removeProperty(props[pi]);
+      // 回到基线配色时也要推一次：否则托盘菜单/桌面歌词会一直停在
+      // 上一张封面的取色上（主窗自己已经切回 CSS 基线了）。
+      utils.pushThemePalette(null, true);
       return;
     }
 
@@ -523,6 +607,8 @@
     var fields = [
       { text: 'title',  key: 'sort_key',         textVal: track.title,  keyVal: track.sort_key },
       { text: 'artist', key: 'artist_sort_key',  textVal: track.artist, keyVal: track.artist_sort_key },
+      { text: 'metadata_artist', textVal: track.metadata_artist },
+      { text: 'member_names', textVal: (track.artist_link_members || []).join(' ') },
       { text: 'album',  key: 'album_sort_key',   textVal: track.album,  keyVal: track.album_sort_key },
       { text: 'alias_title', key: 'alias_sort_key', textVal: track.alias_title, keyVal: track.alias_sort_key },
     ];
@@ -569,6 +655,17 @@
       }
     }
     return false;
+  };
+
+  utils.matchArtist = function (query, artist) {
+    if (!query || !artist) return false;
+    if (utils.matchItem(query, artist, [{ text: 'name', key: 'sort_key' }])) return true;
+    var normQuery = utils.normalizeForSearch(query);
+    return (artist.member_names || []).some(function (name) {
+      var text = String(name || '');
+      return text.toLowerCase().includes(query) ||
+        (normQuery && utils.normalizeForSearch(text).includes(normQuery));
+    });
   };
 
 

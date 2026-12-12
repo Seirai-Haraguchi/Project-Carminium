@@ -19,6 +19,8 @@ function _getLib() {
     dataDir: DATA_DIR,
     get: (key, def) => (key === 'artist_separators' ? _separators : def),
   });
+  // The worker performs extraction itself; never forward back to its host.
+  if (typeof _lib.setExtractExecutors === 'function') _lib.setExtractExecutors(null);
   return _lib;
 }
 
@@ -31,7 +33,36 @@ async function _handle(msg) {
   try {
     if (type === 'set_separators') {
       _separators = msg.value || ';';
+      if (_lib && _lib._invalidateDedupCache) _lib._invalidateDedupCache();
       _post({ id, ok: true, result: true });
+      return;
+    }
+
+    if (type === 'invalidate_caches') {
+      if (_lib && _lib._invalidateDedupCache) _lib._invalidateDedupCache();
+      _post({ id, ok: true, result: true });
+      return;
+    }
+
+    if (type === 'query') {
+      const lib = _getLib();
+      // Main-process writes are not visible to the worker's JS dedup snapshot.
+      // Refresh before every read query; SQLite itself still uses WAL snapshots.
+      lib._invalidateDedupCache(false);
+      const methods = {
+        album_tracks: 'getAlbumTracks',
+        artist_tracks: 'getArtistTracks',
+        play_history: 'getPlayHistory',
+        yearly_report: 'getYearlyReport',
+        daily_mixes: 'getDailyMixes',
+        explore_tracks: 'getExploreTracks',
+        similar_recommendations: 'getSimilarRecommendations',
+      };
+      const method = methods[msg.what];
+      if (!method || typeof lib[method] !== 'function') {
+        throw new Error('unknown library query: ' + msg.what);
+      }
+      _post({ id, ok: true, result: JSON.stringify(lib[method](...(msg.args || []))) });
       return;
     }
 
@@ -68,6 +99,20 @@ async function _handle(msg) {
       return;
     }
 
+    if (type === 'extract_cover') {
+      const lib = _getLib();
+      const cover = await lib._extractCoverAsync(msg.filePath);
+      _post({ id, ok: true, result: cover || null });
+      return;
+    }
+
+    if (type === 'extract_embedded_lyrics') {
+      const lib = _getLib();
+      const lyrics = await lib.getEmbeddedLyrics(msg.trackId);
+      _post({ id, ok: true, result: lyrics || null });
+      return;
+    }
+
     if (type === 'dump') {
       const lib = _getLib();
       // 每次导出前重建去重信息，保证反映主进程侧最近的写库结果
@@ -94,13 +139,17 @@ async function _handle(msg) {
   }
 }
 
-// 扫描命令串行化（同一时刻只跑一个扫描），dump 等读命令可与扫描并发（WAL 快照读）
+// 扫描与封面/歌词提取各自串行，避免多个整本文件 Buffer 同时驻留；
+// dump 等轻量读命令仍可与它们并发（WAL 快照读）。
 let _scanChain = Promise.resolve();
+let _extractChain = Promise.resolve();
 
 parentPort.on('message', (msg) => {
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'scan_folder') {
     _scanChain = _scanChain.then(() => _handle(msg)).catch(() => {  });
+  } else if (msg.type === 'extract_cover' || msg.type === 'extract_embedded_lyrics') {
+    _extractChain = _extractChain.then(() => _handle(msg)).catch(() => {  });
   } else {
     _handle(msg);
   }

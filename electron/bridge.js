@@ -6,6 +6,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const AppDisplayName = require('./app_display_name');
 
 let LoudnessAnalyzer = null;
 try {
@@ -306,6 +307,15 @@ class Bridge extends EventEmitter {
     this._scanWorker = new LibraryWorkerHost(settings, (status) => {
       try { this._emit('library_scan_status', _dump(status)); } catch {  }
     });
+    // Metadata extraction can read an entire file. Use a separate idle worker so
+    // a local scan cannot delay covers/lyrics, and large reads stay off the UI thread.
+    this._metadataWorker = new LibraryWorkerHost(settings);
+    if (typeof library.setExtractExecutors === 'function') {
+      library.setExtractExecutors({
+        cover: (filePath) => this._metadataWorker.extractCover(filePath),
+        lyrics: (trackId) => this._metadataWorker.extractEmbeddedLyrics(trackId),
+      });
+    }
     // Remote updates use a different worker and connection from local scans.
     this._updateWorker = new LibraryUpdateWorkerHost(settings, (status) => {
       try {
@@ -395,6 +405,10 @@ class Bridge extends EventEmitter {
         this._allTracksJsonDirty = true;
         this._foldersJson = null;
         this._foldersJsonDirty = true;
+        this._albumsJson = null;
+        this._albumsJsonDirty = true;
+        this._artistsJson = null;
+        this._artistsJsonDirty = true;
       });
     } catch (e) {
       console.warn('[bridge] Memory manager integration failed:', e.message);
@@ -590,6 +604,17 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     }
   }
 
+  async _queryLibrary(what, fallbackFn, args = []) {
+    if (this._metadataWorker) {
+      try {
+        return await this._metadataWorker.query(what, args);
+      } catch (e) {
+        console.warn('[bridge] library query worker fallback:', what, (e && e.message) || e);
+      }
+    }
+    return _dump(fallbackFn());
+  }
+
   async _getTracksJsonAsync() {
     if (!this._allTracksJsonDirty && this._allTracksJson) return this._allTracksJson;
     if (this._tracksDumpInflight) return this._tracksDumpInflight;
@@ -689,6 +714,17 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     this._floatingClosedCallback = cb;
   }
 
+  /**
+   * 主进程侧改了设置（桌面歌词的锁定/字号/关闭）后广播全量 settings，
+   * 让主窗设置页与正在播放页的开关不必等下次打开才对齐。
+   * 只广播不落盘：调用方负责先 settings.set()。
+   */
+  broadcastSettings() {
+    const settingsJson = _dump(this._settings.all());
+    this.emit('settings_changed', settingsJson);
+    this._emit('settings_changed', settingsJson);
+  }
+
   _hydrateTrackLyrics(tracks) {
     if (!Array.isArray(tracks)) return;
     let need = null;
@@ -753,6 +789,16 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     const payload = _dump(this._lib.getLikedArtists());
     this.emit('liked_artists_changed', payload);
     this._emit('liked_artists_changed', payload);
+  }
+
+  _refreshPlayerArtistMetadata() {
+    if (!this._player || typeof this._player.refreshTrackMetadata !== 'function') return;
+    this._player.refreshTrackMetadata((track) => {
+      const fresh = this._lib.getTrack(track.id);
+      if (!fresh) return null;
+      this._lib._decorateTrack(fresh);
+      return fresh;
+    });
   }
 
   _emitLikedAlbumsChanged() {
@@ -866,7 +912,10 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
               sendErr(err.message);
               return;
             }
-            const ab = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+            // Buffer 独占整个 ArrayBuffer 时直接复用，避免再复制一份整文件数据
+            const ab = (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength)
+              ? data.buffer
+              : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
             sendOk(ab);
           });
         }
@@ -881,9 +930,17 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     ipcMain.handle('get_folders', () => this._getFoldersJsonCached());
     ipcMain.handle('get_album_tracks', (_e, albumJson) => {
       const data = JSON.parse(albumJson);
-      return _dump(this._lib.getAlbumTracks(data.album || '', data.album_artist || null));
+      const album = data.album || '';
+      const albumArtist = data.album_artist || null;
+      return this._queryLibrary(
+        'album_tracks',
+        () => this._lib.getAlbumTracks(album, albumArtist),
+        [album, albumArtist]
+      );
     });
-    ipcMain.handle('get_artist_tracks', (_e, artist) => _dump(this._lib.getArtistTracks(artist)));
+    ipcMain.handle('get_artist_tracks', (_e, artist) => {
+      return this._queryLibrary('artist_tracks', () => this._lib.getArtistTracks(artist), [artist]);
+    });
     ipcMain.handle('search_tracks', (_e, query) => _dump(this._lib.searchTracks(query)));
 
     ipcMain.handle('open_folder_dialog', () => {
@@ -1288,6 +1345,48 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       }
     });
 
+    // ── 歌手链接（只做显示映射，不回写曲目标签） ─────────────────────
+    ipcMain.handle('get_artist_links', () => _dump(this._lib.getArtistLinks()));
+    ipcMain.handle('get_artist_link_candidates', async (_e, name) => {
+      try {
+        const data = this._lib.getArtistLinkCandidates(name);
+        if (this._coverServer && typeof this._coverServer.getArtistAliases === 'function') {
+          let aliases = [];
+          try { aliases = await this._coverServer.getArtistAliases(data.current.name); } catch {  }
+          this._lib.applyArtistAliasHints(data, aliases);
+        }
+        return _dump(data);
+      } catch (e) {
+        return _dump({ error: String((e && e.message) || e) });
+      }
+    });
+    ipcMain.handle('save_artist_link', (_e, payloadJson) => {
+      try {
+        const payload = JSON.parse(payloadJson || '{}');
+        const link = this._lib.saveArtistLink(payload);
+        // 链接只改变显示名，不影响抓到/缓存的艺人图片与别名，别顺手清缓存。
+        this._refreshPlayerArtistMetadata();
+        this._emitLibraryUpdated();
+        this._emitLikedArtistsChanged();
+        return _dump({ ok: true, link });
+      } catch (e) {
+        return _dump({ ok: false, error: String((e && e.message) || e) });
+      }
+    });
+    ipcMain.handle('delete_artist_link', (_e, idOrName) => {
+      try {
+        const ok = this._lib.deleteArtistLink(idOrName);
+        if (ok) {
+          this._refreshPlayerArtistMetadata();
+          this._emitLibraryUpdated();
+          this._emitLikedArtistsChanged();
+        }
+        return _dump({ ok });
+      } catch (e) {
+        return _dump({ ok: false, error: String((e && e.message) || e) });
+      }
+    });
+
     // ── 艺人信息人工修正（别名 / 介绍 / 头像） ───────────────────────
     ipcMain.handle('get_artist_override', (_e, name) => {
       const ov = this._lib.getArtistOverride(name);
@@ -1457,7 +1556,8 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     ipcMain.handle('get_liked_albums', () => _dump(this._lib.getLikedAlbums()));
 
     ipcMain.handle('get_play_history', (_e, limit) => {
-      return _dump(this._lib.getPlayHistory(parseInt(limit, 10) || 200));
+      const lim = parseInt(limit, 10) || 200;
+      return this._queryLibrary('play_history', () => this._lib.getPlayHistory(lim), [lim]);
     });
     ipcMain.handle('clear_play_history', () => {
       this._lib.clearPlayHistory();
@@ -1467,16 +1567,17 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       return _dump(this._lib.getPlayStats());
     });
     ipcMain.handle('get_yearly_report', (_e, year) => {
-      return _dump(this._lib.getYearlyReport(parseInt(year, 10) || new Date().getFullYear()));
+      const y = parseInt(year, 10) || new Date().getFullYear();
+      return this._queryLibrary('yearly_report', () => this._lib.getYearlyReport(y), [y]);
     });
     ipcMain.handle('get_daily_mixes', () => {
-      return _dump(this._lib.getDailyMixes());
+      return this._queryLibrary('daily_mixes', () => this._lib.getDailyMixes());
     });
     ipcMain.handle('get_explore_tracks', () => {
-      return _dump(this._lib.getExploreTracks());
+      return this._queryLibrary('explore_tracks', () => this._lib.getExploreTracks());
     });
     ipcMain.handle('get_similar_recommendations', () => {
-      return _dump(this._lib.getSimilarRecommendations());
+      return this._queryLibrary('similar_recommendations', () => this._lib.getSimilarRecommendations());
     });
 
     ipcMain.handle('get_playlists', () => _dump(this._lib.getPlaylists()));
@@ -1527,7 +1628,7 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
 
       const info = this._lib.getPlaylistRemoteInfo(playlistId);
       if (!info || info.source !== 'subsonic' || !info.server_id || !info.remote_id) {
-        return _dump({ error: '不是远程歌单或信息缺失' });
+        return _dump({ error: '该歌单不是远程歌单，或信息不完整' });
       }
 
       const cfg = this._lib.getSubsonicServer(info.server_id);
@@ -1535,7 +1636,7 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
 
       const { subsonicIds, skipped } = this._lib.getSubsonicTrackIds(trackIds, info.server_id);
       if (subsonicIds.length === 0) {
-        return _dump({ error: '所选曲目均不属于该 Subsonic 服务器，无法添加到远程歌单', skipped: trackIds.length });
+        return _dump({ error: '所选曲目不属于该 Subsonic 服务器，无法添加到远程歌单', skipped: trackIds.length });
       }
 
       const { SubsonicClient } = require('./subsonic');
@@ -1697,6 +1798,16 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       }
     });
 
+    ipcMain.handle('store_cover_colors_batch', (_e, colorsJson) => {
+      try {
+        const entries = JSON.parse(colorsJson || '{}');
+        const stored = this._lib.storeCoverColorsBatch(entries);
+        return _dump({ ok: true, stored });
+      } catch (e) {
+        return _dump({ error: String(e) });
+      }
+    });
+
     ipcMain.handle('get_cover_colors', (_e, trackIdsJson) => {
       try {
         const trackIds = JSON.parse(trackIdsJson || '[]');
@@ -1745,7 +1856,7 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       try {
         client = new SubsonicClient(cfg.server_url, cfg.username, cfg.password, cfg.protocol_mode || 'subsonic', 15.0);
       } catch (e) {
-        return _dump({ lyrics: null, error: `客户端初始化失败: ${e}` });
+        return _dump({ lyrics: null, error: `客户端初始化失败：${e}` });
       }
 
       const subsonicId = track.subsonic_id || '';
@@ -1826,7 +1937,7 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       const { subsonicTrackId } = require('./library');
       const info = this._lib.getPlaylistRemoteInfo(playlistId);
       if (!info || info.source !== 'subsonic' || !info.server_id || !info.remote_id) {
-        return _dump({ error: '不是远程歌单或信息缺失' });
+        return _dump({ error: '该歌单不是远程歌单，或信息不完整' });
       }
       const cfg = this._lib.getSubsonicServer(info.server_id);
       if (!cfg) return _dump({ error: '服务器不存在' });
@@ -1906,6 +2017,9 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     ipcMain.handle('save_settings', (_e, dataJson) => {
       const data = JSON.parse(dataJson);
       this._settings.update(data);
+      if ('artist_separators' in data && this._metadataWorker) {
+        this._metadataWorker.setSeparators(this._settings.get('artist_separators', ';') || ';');
+      }
       // 亚克力材质要在广播 settings_changed 之前落到窗口上：
       // 渲染侧收到事件后立刻撤/挂 acrylic-window 类，两边必须是同一个状态。
       if ('acrylic_background' in data) this._applyWindowAcrylic(!!data.acrylic_background);
@@ -2272,7 +2386,7 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
 
   _startLibraryUpdate(kind, serverId, activeSet, getConfig, afterSuccess) {
     if (activeSet.has(serverId)) {
-      return _dump({ ok: false, error: '该服务器正在同步中，请稍候' });
+      return _dump({ ok: false, error: '该服务器正在同步，请稍候' });
     }
     activeSet.add(serverId);
 
@@ -2313,7 +2427,7 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       }
     });
 
-    return _dump({ ok: true, started: true, message: '同步已开始' });
+    return _dump({ ok: true, started: true, message: '已开始同步' });
   }
 
   _syncSubsonicServer(serverId) {
@@ -2378,7 +2492,7 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
       show: false,
       backgroundColor: '#202020',
       autoHideMenuBar: true,
-      title: 'Mini Window | Project Carminium',
+      title: 'Mini Window | ' + AppDisplayName.nameFor(this._settings.get('app_display_name', 'project')),
       ...(icon ? { icon } : {}),
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
@@ -2452,6 +2566,10 @@ player.on('playback_error', (errJson) => this._emit('playback_error', errJson));
     if (this._scanWorker) {
       try { this._scanWorker.stop(); } catch {  }
       this._scanWorker = null;
+    }
+    if (this._metadataWorker) {
+      try { this._metadataWorker.stop(); } catch {  }
+      this._metadataWorker = null;
     }
     if (this._updateWorker) {
       try { this._updateWorker.stop(); } catch {  }

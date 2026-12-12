@@ -57,6 +57,27 @@
           ],
         },
         {
+          titleKey: 'settings.group.appIdentity',
+          rows: [
+            {
+              type: 'select',
+              bind: 'app_display_name',
+              label: _t('settings.appDisplayName.label'),
+              sub: _t('settings.appDisplayName.sub'),
+              options: [
+                { value: 'project', label: 'Project Carminium' },
+                { value: 'zh', label: '茜草音乐' },
+              ],
+              onApply: function () {
+                _promptRestart(
+                  _t('settings.appDisplayName.restartTitle'),
+                  _t('settings.appDisplayName.restartBody')
+                );
+              },
+            },
+          ],
+        },
+        {
           titleKey: 'settings.group.library',
           rows: [
             {
@@ -252,8 +273,15 @@
             },
           ],
         },
+      ],
+    },
+    {
+      id: 'font',
+      titleKey: 'settings.section.font',
+      icon: 'text_fields',
+      groups: [
         {
-          titleKey: 'settings.group.font',
+          titleKey: 'settings.group.fontUi',
           rows: [
             {
               type: 'text',
@@ -269,6 +297,34 @@
               label: _t('settings.uiJpFont.label'),
               sub: _t('settings.uiJpFont.sub'),
               onChange: function (checked) { _applyUiJpFont(checked); },
+            },
+          ],
+        },
+        {
+          titleKey: 'settings.group.fontLyrics',
+          rows: [
+            {
+              type: 'text',
+              bind: 'lyrics_font',
+              label: _t('settings.lyricsFont.label'),
+              sub: _t('settings.lyricsFont.sub'),
+              placeholder: 'Google Sans Flex, Noto Sans SC, sans-serif',
+              onApply: function (val) { _applyLyricsFont(val); },
+            },
+            {
+              type: 'text',
+              bind: 'lyrics_jp_font',
+              label: _t('settings.lyricsJpFont.label'),
+              sub: _t('settings.lyricsJpFont.sub'),
+              placeholder: 'Yu Gothic UI, Hiragino Kaku Gothic ProN, Meiryo, sans-serif',
+              onApply: function (val) { _applyLyricsJpFont(val); },
+            },
+            {
+              type: 'toggle',
+              bind: 'lyrics_jp_use_distinct',
+              label: _t('settings.lyricsJpDistinct.label'),
+              sub: _t('settings.lyricsJpDistinct.sub'),
+              onChange: function (checked) { _applyLyricsJpDistinct(checked); },
             },
           ],
         },
@@ -594,34 +650,6 @@
       icon: 'lyrics',
       groups: [
         {
-          titleKey: 'settings.group.font',
-          rows: [
-            {
-              type: 'text',
-              bind: 'lyrics_font',
-              label: _t('settings.lyricsFont.label'),
-              sub: _t('settings.lyricsFont.sub'),
-              placeholder: 'Google Sans Flex, Noto Sans SC, sans-serif',
-              onApply: function (val) { _applyLyricsFont(val); },
-            },
-            {
-              type: 'text',
-              bind: 'lyrics_jp_font',
-              label: _t('settings.lyricsJpFont.label'),
-              sub: _t('settings.lyricsJpFont.sub'),
-              placeholder: 'Yu Gothic UI, Hiragino Kaku Gothic ProN, Meiryo, sans-serif',
-              onApply: function (val) { _applyLyricsJpFont(val); },
-            },
-            {
-              type: 'toggle',
-              bind: 'lyrics_jp_use_distinct',
-              label: _t('settings.lyricsJpDistinct.label'),
-              sub: _t('settings.lyricsJpDistinct.sub'),
-              onChange: function (checked) { _applyLyricsJpDistinct(checked); },
-            },
-          ],
-        },
-        {
           titleKey: 'settings.group.lyricsLayout',
           rows: [
             {
@@ -648,6 +676,77 @@
               step: 1,
               unit: 'px',
               onChange: function (val) { _applyLyricsFontSize(val); },
+            },
+          ],
+        },
+        {
+          titleKey: 'settings.group.desktopLyrics',
+          rows: [
+            {
+              type: 'slider',
+              bind: 'desktop_lyrics_font_size',
+              label: _t('settings.desktopLyrics.fontSize.label'),
+              sub: _t('settings.desktopLyrics.fontSize.sub'),
+              min: 24,
+              max: 72,
+              step: 2,
+              unit: 'px',
+            },
+            {
+              type: 'slider',
+              bind: 'desktop_lyrics_width',
+              label: _t('settings.desktopLyrics.width.label'),
+              sub: _t('settings.desktopLyrics.width.sub'),
+              min: 400,
+              max: 1600,
+              step: 20,
+              unit: 'px',
+            },
+            {
+              type: 'buttongroup',
+              bind: 'desktop_lyrics_align',
+              label: _t('settings.desktopLyrics.align.label'),
+              sub: _t('settings.desktopLyrics.align.sub'),
+              options: [
+                { value: 'left', label: _t('settings.desktopLyrics.align.left') },
+                { value: 'center', label: _t('settings.desktopLyrics.align.center') },
+                { value: 'right', label: _t('settings.desktopLyrics.align.right') },
+              ],
+            },
+            {
+              type: 'slider',
+              bind: 'desktop_lyrics_opacity',
+              label: _t('settings.desktopLyrics.opacity.label'),
+              sub: _t('settings.desktopLyrics.opacity.sub'),
+              min: 30,
+              max: 100,
+              step: 5,
+              unit: '%',
+            },
+            {
+              type: 'toggle',
+              bind: 'desktop_lyrics_double_line',
+              label: _t('settings.desktopLyrics.doubleLine.label'),
+              sub: _t('settings.desktopLyrics.doubleLine.sub'),
+              onChange: function () { _applyDesktopLyricsDependents(); },
+            },
+            {
+              type: 'toggle',
+              bind: 'desktop_lyrics_show_translation',
+              label: _t('settings.desktopLyrics.showTranslation.label'),
+              sub: _t('settings.desktopLyrics.showTranslation.sub'),
+            },
+            {
+              type: 'toggle',
+              bind: 'desktop_lyrics_word_by_word',
+              label: _t('settings.desktopLyrics.wordByWord.label'),
+              sub: _t('settings.desktopLyrics.wordByWord.sub'),
+            },
+            {
+              type: 'toggle',
+              bind: 'desktop_lyrics_locked',
+              label: _t('settings.desktopLyrics.locked.label'),
+              sub: _t('settings.desktopLyrics.locked.sub'),
             },
           ],
         },
@@ -939,37 +1038,6 @@
       icon: 'memory',
       groups: [
         {
-          titleKey: 'settings.group.memoryOpt',
-          rows: [
-            {
-              type: 'select',
-              bind: 'memory_optimization',
-              label: _t('settings.memoryOpt.label'),
-              sub: _t('settings.memoryOpt.sub'),
-              options: [
-                { value: 'off', label: _t('settings.memoryOpt.off') },
-                { value: 'normal', label: _t('settings.memoryOpt.normal') },
-                { value: 'aggressive', label: _t('settings.memoryOpt.aggressive') },
-              ],
-              onApply: function (val) {
-                _promptRestart(
-                  _t('settings.memoryOpt.restartTitle'),
-                  _t('settings.memoryOpt.restartBody')
-                );
-              },
-            },
-          ],
-        },
-        {
-          titleKey: 'settings.group.memoryInfo',
-          rows: [
-            {
-              type: 'memory_info',
-              bind: '_memory_info',
-            },
-          ],
-        },
-        {
           titleKey: 'settings.group.cache',
           rows: [
             {
@@ -1220,10 +1288,6 @@
 
   page.render = function (container) {
 
-    if (_memoryRefreshTimer) {
-      clearInterval(_memoryRefreshTimer);
-      _memoryRefreshTimer = null;
-    }
     page.container = container;
 
     _renderPageContent();
@@ -1328,135 +1392,9 @@
     if (_lastSettings) {
       _bindSectionRows(section, _lastSettings);
     }
-    if (section.id === 'system') {
-      _bindMemoryInfo();
-    }
   }
 
-  var _memoryRefreshTimer = null;
-
-  function _bindMemoryInfo() {
-    var statsEl = page.container.querySelector('#memory-stats-display');
-    var cleanupBtn = page.container.querySelector('#memory-cleanup-btn');
-    if (!statsEl) return;
-
-    _refreshMemoryStats(statsEl);
-
-    if (_memoryRefreshTimer) clearInterval(_memoryRefreshTimer);
-    _memoryRefreshTimer = setInterval(function () {
-      var el = page.container && page.container.querySelector('#memory-stats-display');
-      if (el) _refreshMemoryStats(el);
-    }, 5000);
-
-    if (cleanupBtn) {
-      cleanupBtn.addEventListener('click', function () {
-        cleanupBtn.disabled = true;
-        if (window.MemoryManager) {
-          window.MemoryManager.emergencyCleanup();
-        }
-
-        if (window.__electronAPI && window.__electronAPI.invoke) {
-          window.__electronAPI.invoke('memory:request_cleanup').catch(function () {});
-          window.__electronAPI.invoke('memory:request_gc').catch(function () {});
-        }
-        setTimeout(function () {
-          cleanupBtn.disabled = false;
-          _refreshMemoryStats(statsEl);
-        }, 500);
-      });
-    }
-  }
-
-  function _refreshMemoryStats(statsEl) {
-    if (!statsEl) return;
-
-    var rendererStats = window.MemoryManager ? window.MemoryManager.getStats() : null;
-
-    if (window.__electronAPI && window.__electronAPI.invoke) {
-      window.__electronAPI.invoke('memory:get_stats').then(function (res) {
-        try {
-          var mainStats = JSON.parse(res);
-          statsEl.innerHTML = _formatMemoryStats(mainStats, rendererStats);
-        } catch (e) {
-          statsEl.innerHTML = '<p class="settings-row-sub">内存数据解析失败</p>';
-        }
-      }).catch(function () {
-        statsEl.innerHTML = '<p class="settings-row-sub">无法获取内存数据</p>';
-      });
-    } else {
-      statsEl.innerHTML = _formatMemoryStats(null, rendererStats);
-    }
-  }
-
-  function _formatBytes(bytes) {
-    if (!bytes || bytes <= 0) return '0 B';
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-    if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-    return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
-  }
-
-  function _formatMemoryStats(main, renderer) {
-    var html = '<div class="settings-memory-grid">';
-
-    if (main && main.main) {
-      var m = main.main;
-      html += '<div class="settings-memory-item">' +
-        '<span class="settings-memory-label">主进程 RSS</span>' +
-        '<span class="settings-memory-value">' + _formatBytes(m.rss) + '</span>' +
-        '</div>';
-      html += '<div class="settings-memory-item">' +
-        '<span class="settings-memory-label">主进程堆使用</span>' +
-        '<span class="settings-memory-value">' + _formatBytes(m.heapUsed) + '</span>' +
-        '</div>';
-      html += '<div class="settings-memory-item">' +
-        '<span class="settings-memory-label">主进程堆总量</span>' +
-        '<span class="settings-memory-value">' + _formatBytes(m.heapTotal) + '</span>' +
-        '</div>';
-    }
-
-    if (renderer) {
-      if (renderer.jsHeapUsed !== undefined) {
-        html += '<div class="settings-memory-item">' +
-          '<span class="settings-memory-label">渲染进程 JS 堆</span>' +
-          '<span class="settings-memory-value">' + _formatBytes(renderer.jsHeapUsed) +
-          ' / ' + _formatBytes(renderer.jsHeapTotal) + '</span>' +
-          '</div>';
-      }
-      if (renderer.blobUrls !== undefined) {
-        html += '<div class="settings-memory-item">' +
-          '<span class="settings-memory-label">Blob URL 追踪</span>' +
-          '<span class="settings-memory-value">' + renderer.blobUrls + '</span>' +
-          '</div>';
-      }
-      if (renderer.totalTrackedListeners !== undefined) {
-        html += '<div class="settings-memory-item">' +
-          '<span class="settings-memory-label">追踪监听器</span>' +
-          '<span class="settings-memory-value">' + renderer.totalTrackedListeners +
-          ' (' + renderer.trackedElements + ' 元素)</span>' +
-          '</div>';
-      }
-      if (renderer.audioBufferCache) {
-        html += '<div class="settings-memory-item">' +
-          '<span class="settings-memory-label">音频缓冲缓存</span>' +
-          '<span class="settings-memory-value">' + _formatBytes(renderer.audioBufferCache.bytes) +
-          ' (' + renderer.audioBufferCache.entries + ' 条)</span>' +
-          '</div>';
-      }
-      if (renderer.coverCache) {
-        html += '<div class="settings-memory-item">' +
-          '<span class="settings-memory-label">封面缓存</span>' +
-          '<span class="settings-memory-value">' + renderer.coverCache.cached +
-          ' / ' + renderer.coverCache.maxPool + '</span>' +
-          '</div>';
-      }
-    }
-
-    html += '</div>';
-    return html;
-  }
-
-  var STANDALONE_ROW_TYPES = { eq: 1, memory_info: 1, np_secondary: 1 };
+  var STANDALONE_ROW_TYPES = { eq: 1, np_secondary: 1 };
 
   function _renderRows(rows) {
     var html = '';
@@ -1562,7 +1500,6 @@
     toggle_like: 'favorite',
     toggle_mute: 'volume_off',
 
-    memory_optimization: 'memory',
     cache_dir: 'folder',
     _debug_show_platform: 'memory',
     _debug_toggle_traffic: 'api',
@@ -1602,18 +1539,6 @@
   }
 
   function _renderRow(row) {
-    if (row.type === 'memory_info') {
-      return '' +
-        '<div class="settings-row settings-row-full settings-memory-info" data-bind="' + row.bind + '">' +
-          '<div class="settings-memory-stats" id="memory-stats-display">' +
-            '<p class="settings-row-sub">加载中…</p>' +
-          '</div>' +
-          '<button class="md-text-btn settings-memory-cleanup-btn" id="memory-cleanup-btn" type="button">' +
-            '<span class="material-symbols-rounded">cleaning_services</span>' +
-            '<span>立即清理</span>' +
-          '</button>' +
-        '</div>';
-    }
     if (row.type === 'notice') {
       var itemsHtml = (row.items || []).map(function (it) {
         return '<li class="settings-notice-item">' + it + '</li>';
@@ -1644,6 +1569,23 @@
               </button>
               <div class="md-dropdown-menu mdx md-seglist" role="menu">${optsHtml}</div>
             </div>
+          </div>
+        </div>
+      `;
+    }
+    // M3E Button Group（segmented button）行：复用对话框里那套 .md-segbar，
+    // 三段以内的小枚举比下拉菜单少一次点击，也不会有「菜单盖住相邻行」的问题。
+    if (row.type === 'buttongroup') {
+      const segs = (row.options || []).map(function (o) {
+        return '<button class="md-segbar-btn" type="button" role="radio" aria-selected="false" ' +
+          'data-value="' + o.value + '">' + (o.html || o.label) + '</button>';
+      }).join('');
+      return `
+        <div class="settings-row" data-bind="${row.bind}">
+          ${_rowIconHtml(row)}
+          ${_rowBodyHtml(row)}
+          <div class="settings-row-trailing">
+            <div class="md-segbar settings-segbar" role="radiogroup" data-bind="${row.bind}">${segs}</div>
           </div>
         </div>
       `;
@@ -1842,6 +1784,13 @@
     return '';
   }
 
+  // 写后端的同时更新本页快照：切到别的分类再回来时 _bindSectionRows 靠它回填，
+  // 不同步就会把开关画回旧值，看起来像"改了没生效"。
+  function _saveSetting(key, value) {
+    if (_lastSettings) _lastSettings[key] = value;
+    return App.utils.call('save_settings', JSON.stringify({ [key]: value }));
+  }
+
   function _bindSectionRows(section, settings) {
     const allRows = section.groups
       ? section.groups.reduce(function (acc, g) { return acc.concat(g.rows); }, [])
@@ -1849,6 +1798,28 @@
     allRows.forEach(function (row) {
       if (row.type === 'select') {
         _bindSelectRow(row, settings[row.bind]);
+      } else if (row.type === 'buttongroup') {
+        const group = document.querySelector(`.settings-segbar[data-bind="${row.bind}"]`);
+        if (!group) return;
+        const current = settings[row.bind] == null ? '' : String(settings[row.bind]);
+        group.querySelectorAll('.md-segbar-btn').forEach(function (btn) {
+          btn.setAttribute('aria-selected',
+            btn.getAttribute('data-value') === current ? 'true' : 'false');
+        });
+        if (!group._segHandler) {
+          group._segHandler = function (e) {
+            const btn = e.target.closest ? e.target.closest('.md-segbar-btn') : null;
+            if (!btn || !group.contains(btn)) return;
+            const val = btn.getAttribute('data-value');
+            if (val == null || val === '') return;
+            group.querySelectorAll('.md-segbar-btn').forEach(function (b) {
+              b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
+            });
+            _saveSetting(row.bind, val);
+            if (row.onChange) row.onChange(val);
+          };
+          group.addEventListener('click', group._segHandler);
+        }
       } else if (row.type === 'toggle') {
         const el = document.querySelector(`input[type="checkbox"][data-bind="${row.bind}"]`);
         if (!el) return;
@@ -1880,7 +1851,7 @@
                 });
               });
             } else {
-              App.utils.call('save_settings', JSON.stringify({ [row.bind]: checked }));
+              _saveSetting(row.bind, checked);
               if (row.onChange) row.onChange(checked);
             }
           };
@@ -1894,7 +1865,7 @@
         el.removeEventListener('change', el._settingsChangeHandler);
         el._settingsChangeHandler = function () {
           const val = this.value;
-          App.utils.call('save_settings', JSON.stringify({ [row.bind]: val }));
+          _saveSetting(row.bind, val);
           if (row.onApply) row.onApply(val);
         };
         el.addEventListener('change', el._settingsChangeHandler);
@@ -1940,6 +1911,10 @@
 
     if (typeof settings.taskbar_lyrics !== 'undefined') {
       _applyTaskbarLyricsDependents();
+    }
+
+    if (typeof settings.desktop_lyrics !== 'undefined') {
+      _applyDesktopLyricsDependents(!!settings.desktop_lyrics);
     }
   }
 
@@ -2292,6 +2267,45 @@
       }
     });
   }
+
+  function _applyDesktopLyricsDependents(enabled) {
+    // 开关本身在窗口标题栏（与浮窗入口并列），这里没有 master checkbox 可读，
+    // 只能看设置快照。显式传参的调用方（保存后）仍然优先。
+    var on = typeof enabled === 'boolean'
+      ? enabled
+      : !!(_lastSettings && _lastSettings.desktop_lyrics);
+
+    var binds = [
+      'desktop_lyrics_font_size',
+      'desktop_lyrics_width',
+      'desktop_lyrics_align',
+      'desktop_lyrics_opacity',
+      'desktop_lyrics_double_line',
+      'desktop_lyrics_show_translation',
+      'desktop_lyrics_word_by_word',
+      'desktop_lyrics_locked',
+    ];
+    binds.forEach(function (b) {
+      var row = document.querySelector('.settings-row[data-bind="' + b + '"]');
+      if (!row) return;
+      row.classList.toggle('settings-row-disabled', !on);
+    });
+
+    // 关掉「双行」后翻译开关没有意义，跟任务栏歌词那边保持一致的收放。
+    var singleLine = !document.querySelector('input[type="checkbox"][data-bind="desktop_lyrics_double_line"]')
+      || !document.querySelector('input[type="checkbox"][data-bind="desktop_lyrics_double_line"]').checked;
+    var transRow = document.querySelector('.settings-row[data-bind="desktop_lyrics_show_translation"]');
+    if (transRow) transRow.style.display = singleLine ? 'none' : '';
+  }
+
+  // 开关挪到标题栏后，广播回来时这里把子项的可用态跟着刷新
+  // （设置页不监听 settings_changed，只有这一条旁路）。
+  page.onDesktopLyricsChanged = function (enabled) {
+    var on = !!enabled;
+    if (_lastSettings) _lastSettings.desktop_lyrics = on;
+    if (!document.querySelector('.settings-row[data-bind="desktop_lyrics_font_size"]')) return;
+    _applyDesktopLyricsDependents(on);
+  };
 
   function _applyTaskbarLyricsDependents(enabled) {
     var master = document.querySelector('input[type="checkbox"][data-bind="taskbar_lyrics"]');
@@ -2827,11 +2841,7 @@
   }
 
   function _applyProgressiveBlur(enabled) {
-    var wrap = document.getElementById('np-lyrics-wrap');
-    if (wrap) {
-      wrap.classList.toggle('progressive-blur', !!enabled);
-    }
-
+    // 视觉状态由 nowPlaying 的单一入口负责（wrap class + 每行内联 filter 一起改）
     if (window.App && App.nowPlaying && App.nowPlaying.refreshProgressiveBlur) {
       App.nowPlaying.refreshProgressiveBlur(enabled);
     }

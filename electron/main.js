@@ -28,30 +28,6 @@ const WindowMaterial = require('./window_material');
 
 const _BASE_ENABLE_FEATURES = 'HardwareMediaKeyHandling,MediaSessionService';
 
-function _readMemOptLevel() {
-  try {
-    const os = require('os');
-    let configDir;
-    if (process.platform === 'win32') {
-      configDir = path.join(process.env.APPDATA || os.homedir(), 'Carminium');
-    } else if (process.platform === 'darwin') {
-      configDir = path.join(os.homedir(), 'Library', 'Application Support', 'Carminium');
-    } else {
-      configDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Carminium');
-    }
-    const settingsPath = path.join(configDir, 'settings.json');
-    if (fs.existsSync(settingsPath)) {
-      const raw = fs.readFileSync(settingsPath, 'utf-8');
-      const data = JSON.parse(raw);
-      const lvl = data.memory_optimization;
-      if (lvl === 'off' || lvl === 'normal' || lvl === 'aggressive') return lvl;
-    }
-  } catch (_) {}
-  return 'normal';
-}
-const _memOptLevel = _readMemOptLevel();
-console.log('[main] Memory optimization level:', _memOptLevel);
-
 
 const _DISABLE_FEATURES_NORMAL = [
   'MediaSessionSegmentation',
@@ -160,7 +136,6 @@ const _DISABLE_FEATURES_AGGRESSIVE = [
   'CrossOriginAccessChecks',
   'CookieControlsRedescription',
   'RelatedSiteSet',
-  'WebGPU',
   'WebNN',
   'SanitizerAPI',
   'ViewTransition',
@@ -268,73 +243,44 @@ const _ENABLE_FEATURES_MEM = [
   'WebAudioGaplessPlaybackOptimization',
 ].join(',');
 
-if (_memOptLevel === 'off') {
-  app.commandLine.appendSwitch('enable-features', _BASE_ENABLE_FEATURES);
-  app.commandLine.appendSwitch('disable-features', 'MediaSessionSegmentation');
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('disable-domain-reliability');
+app.commandLine.appendSwitch('disable-extensions');
+app.commandLine.appendSwitch('disable-plugins');
+app.commandLine.appendSwitch('disable-sync');
+app.commandLine.appendSwitch('disable-default-apps');
+app.commandLine.appendSwitch('disable-hang-monitor');
+app.commandLine.appendSwitch('disable-client-side-phishing-detection');
+app.commandLine.appendSwitch('disable-print-preview');
+app.commandLine.appendSwitch('disable-prompt-on-repost');
+app.commandLine.appendSwitch('disable-breakpad');
+app.commandLine.appendSwitch('disable-notifications');
+app.commandLine.appendSwitch('disable-presentation-api');
+app.commandLine.appendSwitch('disable-remote-playback');
+app.commandLine.appendSwitch('disable-speech-api');
+app.commandLine.appendSwitch('renderer-process-limit', '1');
+app.commandLine.appendSwitch('disable-gpu-watchdog');
+const cacheBytes = process.platform === 'darwin' ? 64 * 1024 * 1024 : 16 * 1024 * 1024;
+app.commandLine.appendSwitch('disk-cache-size', String(cacheBytes));
+app.commandLine.appendSwitch('media-cache-size', String(cacheBytes));
 
-} else {
-  app.commandLine.appendSwitch('disable-background-networking');
-  app.commandLine.appendSwitch('disable-component-update');
-  app.commandLine.appendSwitch('disable-domain-reliability');
-  app.commandLine.appendSwitch('disable-extensions');
-  app.commandLine.appendSwitch('disable-plugins');
-  app.commandLine.appendSwitch('disable-sync');
-  app.commandLine.appendSwitch('disable-default-apps');
-  app.commandLine.appendSwitch('disable-hang-monitor');
-  app.commandLine.appendSwitch('disable-client-side-phishing-detection');
-  app.commandLine.appendSwitch('disable-print-preview');
-  app.commandLine.appendSwitch('disable-prompt-on-repost');
-  app.commandLine.appendSwitch('disable-breakpad');
-  app.commandLine.appendSwitch('disable-notifications');
-  app.commandLine.appendSwitch('disable-presentation-api');
-  app.commandLine.appendSwitch('disable-remote-playback');
-  app.commandLine.appendSwitch('disable-speech-api');
-  app.commandLine.appendSwitch('renderer-process-limit', '1');
-  app.commandLine.appendSwitch('disable-gpu-watchdog');
-  const cacheBytes = process.platform === 'darwin' ? 64 * 1024 * 1024 : 16 * 1024 * 1024;
-  app.commandLine.appendSwitch('disk-cache-size', String(cacheBytes));
-  app.commandLine.appendSwitch('media-cache-size', String(cacheBytes));
-
-  if (_memOptLevel === 'aggressive') {
-    app.commandLine.appendSwitch('disable-features',
-      _DISABLE_FEATURES_NORMAL + ',' + _DISABLE_FEATURES_AGGRESSIVE);
-  } else {
-    app.commandLine.appendSwitch('disable-features', _DISABLE_FEATURES_NORMAL);
-  }
-
-  app.commandLine.appendSwitch('enable-features', _BASE_ENABLE_FEATURES + ',' + _ENABLE_FEATURES_MEM);
-
-  if (_memOptLevel === 'aggressive' && process.platform !== 'darwin') {
-    app.commandLine.appendSwitch('disable-accelerated-video-decode');
-    app.commandLine.appendSwitch('disable-accelerated-mjpeg-decode');
-    app.commandLine.appendSwitch('disable-frame-rate-overlay');
-  }
-}
+app.commandLine.appendSwitch('disable-features',
+  _DISABLE_FEATURES_NORMAL + ',' + _DISABLE_FEATURES_AGGRESSIVE);
+app.commandLine.appendSwitch('enable-features', _BASE_ENABLE_FEATURES + ',' + _ENABLE_FEATURES_MEM);
 
 if (process.env.CARMINIUM_IN_PROCESS_GPU === '1') {
   app.commandLine.appendSwitch('in-process-gpu');
   console.log('[main] in-process-gpu enabled');
 }
 
-if (_memOptLevel === 'aggressive') {
-  require('v8').setFlagsFromString(
-    process.platform === 'darwin'
-      ? '--max-old-space-size=256'
-      : '--max-old-space-size=192 --max-semi-space-size=8 --reuse-registers'
-  );
-} else if (_memOptLevel === 'normal') {
-  require('v8').setFlagsFromString(
-    process.platform === 'darwin'
-      ? '--max-old-space-size=512'
-      : '--max-old-space-size=256'
-  );
-}
+require('v8').setFlagsFromString(
+  process.platform === 'darwin'
+    ? '--max-old-space-size=512'
+    : '--max-old-space-size=256 --max-semi-space-size=8'
+);
 
-if (_memOptLevel === 'normal' || _memOptLevel === 'aggressive') {
-  app.commandLine.appendSwitch('js-flags', '--expose-gc');
-}
-
-app._memOptLevel = _memOptLevel;
+app.commandLine.appendSwitch('js-flags', '--expose-gc');
 
 process.on('uncaughtException', (err) => {
   console.error('[main] uncaughtException:', err);
@@ -342,9 +288,13 @@ process.on('uncaughtException', (err) => {
 });
 
 const AUMID = 'Yunofactory.ProjectCarminium.Player';
-const APP_DISPLAY_NAME = 'Project Carminium';
+const AppDisplayName = require('./app_display_name');
 
-app.setName(APP_DISPLAY_NAME);
+// 🔴 必须先 setName 再读设置：readName 内部会调 app.getPath('userData')，
+//    若抢在 setName 之前调用，dev 下（包名 Carminium）userData 会被锁到
+//    %APPDATA%/Carminium，曲库/设置就指向旧的 657 首开发档，看起来像丢数据。
+app.setName(AppDisplayName.IDENTITY_NAME);
+const APP_DISPLAY_NAME = AppDisplayName.readName();
 
 app.commandLine.appendSwitch('app-user-model-id', AUMID);
 
@@ -907,6 +857,7 @@ let thumbar = null;
 let trayController = null;
 let trackNotify = null;
 let taskbarLyrics = null;
+let desktopLyrics = null;
 let wasapi = null;
 
 
@@ -919,9 +870,9 @@ function _setupMacApplicationMenu() {
   if (process.platform !== 'darwin') return;
   const template = [
     {
-      label: 'Project Carminium',
+      label: APP_DISPLAY_NAME,
       submenu: [
-        { role: 'about', label: '关于 Project Carminium' },
+        { role: 'about', label: '关于 ' + APP_DISPLAY_NAME },
         { type: 'separator' },
         {
           label: '设置…',
@@ -931,12 +882,12 @@ function _setupMacApplicationMenu() {
         { type: 'separator' },
         { role: 'services', label: '服务' },
         { type: 'separator' },
-        { role: 'hide', label: '隐藏 Project Carminium' },
+        { role: 'hide', label: '隐藏 ' + APP_DISPLAY_NAME },
         { role: 'hideOthers', label: '隐藏其他' },
         { role: 'unhide', label: '全部显示' },
         { type: 'separator' },
         {
-          label: '退出 Project Carminium',
+          label: '退出 ' + APP_DISPLAY_NAME,
           accelerator: 'Cmd+Q',
           click: () => {
             _quitRequested = true;
@@ -1122,7 +1073,7 @@ function createMainWindow() {
     height: 864,
     minWidth: 960,
     minHeight: 520,
-    title: 'Project Carminium',
+    title: APP_DISPLAY_NAME,
     icon: appIcon,
     show: false,
     autoHideMenuBar: true,
@@ -1280,7 +1231,6 @@ function savePlaybackState() {
 async function initializeApp() {
   try {
     const memMgr = getMemoryManager();
-    memMgr.setOptimizationLevel(_memOptLevel);
     memMgr.start();
 
     const { AppSettings } = require('./settings');
@@ -1295,6 +1245,7 @@ async function initializeApp() {
     const { ThumbarController } = require('./thumbar');
     const { TrackNotifyController } = require('./track_notify');
     const { TaskbarLyricsController } = require('./taskbar_lyrics');
+    const { DesktopLyricsController } = require('./desktop_lyrics');
 
     let NativeRenderer = null;
     try {
@@ -1343,6 +1294,11 @@ async function initializeApp() {
     taskbarLyrics.setBridge(bridge);
     taskbarLyrics.start();
 
+    desktopLyrics = new DesktopLyricsController(player, library, settings);
+    desktopLyrics.setBridge(bridge);
+    desktopLyrics.setShowMain(showMainWindow);
+    desktopLyrics.start();
+
     discordRpc = new DiscordRpcController(player, settings);
     discordRpc.setBridge(bridge);
     discordRpc.start();
@@ -1375,17 +1331,19 @@ async function initializeApp() {
     try {
       const { ipcMain } = require('electron');
       ipcMain.on('theme_palette', (_e, json) => {
-        if (!trayController) return;
         let data = null;
         try { data = JSON.parse(json); } catch { return; }
-        trayController.setPalette(data);
+        // 托盘菜单与桌面歌词都是独立窗口，拿不到主窗 <html> 上的内联变量，
+        // 必须吃同一份推送，否则配色会和主界面分家。
+        if (trayController) trayController.setPalette(data);
+        if (desktopLyrics) desktopLyrics.setPalette(data);
       });
     } catch (e) {
       console.warn('[main] 主题调色板通道注册失败:', e.message);
     }
 
     {
-      const APP_TITLE = 'Project Carminium';
+      const APP_TITLE = APP_DISPLAY_NAME;
       let _titleTimer = null;
 
       function _formatTime(ms) {
@@ -1486,6 +1444,9 @@ function shutdown() {
   // 反过来会先被 stop 的 state_changed 推一次状态。
   try {
     if (taskbarLyrics) taskbarLyrics.dispose();
+  } catch {  }
+  try {
+    if (desktopLyrics) desktopLyrics.dispose();
   } catch {  }
   // 托盘先拆：它的菜单窗口和 player 事件都还挂着，晚拆会往已关闭的窗口推状态
   try {

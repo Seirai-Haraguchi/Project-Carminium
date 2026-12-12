@@ -39,3 +39,4 @@ electron/bin/linux/carminium_audio.so
 electron/bin/darwin/carminium_audio.dylib
 _preview/
 docs/spatial-audio.md
+docs/zh-CN-术语表.md

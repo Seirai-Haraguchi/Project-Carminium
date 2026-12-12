@@ -288,7 +288,7 @@
       });
       card.querySelector('.liked-remove-btn').addEventListener('click', function (e) {
         e.stopPropagation();
-        const key = album.liked_key || { album: album.album, album_artist: album.album_artist };
+        const key = album.liked_key || _albumKeysOf(album)[0];
         App.backend.toggle_liked_album(key.album, key.album_artist);
       });
       frag.appendChild(card);
@@ -304,7 +304,7 @@
     let list = _likedArtists();
     if (filterStr) {
       list = list.filter(function (a) {
-        return App.utils.matchItem(filterStr, a, [{ text: 'name', key: 'sort_key' }]);
+        return App.utils.matchArtist(filterStr, a);
       });
     }
     _renderCount();

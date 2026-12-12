@@ -509,7 +509,8 @@
       coverArea.addEventListener('contextmenu', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        App.contextMenu.showAlbum(e.clientX, e.clientY, album);
+        App.contextMenu.showAlbum(e.clientX, e.clientY, album,
+          document.getElementById('detail-cover-main') || coverArea);
       });
     }
 
@@ -573,7 +574,7 @@
         // 合并专辑里已经有一个键被喜爱时，点一下要撤掉「那个」键，不能又插新键。
         const next = !likeBtn.classList.contains('liked');
         const liked = _likedKeyOf(album);
-        const target = liked || { album: album.album, album_artist: album.album_artist };
+        const target = liked || _albumKeys(album)[0];
         _paintAlbumLikeBtn(likeBtn, next);
         App.backend.toggle_liked_album(target.album, target.album_artist);
       });

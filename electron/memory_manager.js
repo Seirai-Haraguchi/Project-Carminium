@@ -2,26 +2,15 @@
 
 const { ipcMain } = require('electron');
 
-const _THRESHOLDS = process.platform === 'darwin'
-  ? {
-      off:        { soft: 800, hard: 1000, critical: 1200 },
-      normal:     { soft: 600, hard: 850, critical: 1100 },
-      aggressive: { soft: 400, hard: 600, critical: 800 },
-    }
-  : {
-      off:        { soft: 300, hard: 400, critical: 500 },
-      normal:     { soft: 200, hard: 280, critical: 350 },
-      aggressive: { soft: 150, hard: 200, critical: 260 },
-    };
-
-let RSS_SOFT_MB = 200;
-let RSS_HARD_MB = 280;
-let RSS_CRITICAL_MB = 350;
+const RSS_SOFT_MB = process.platform === 'darwin' ? 400 : 160;
+const RSS_HARD_MB = process.platform === 'darwin' ? 600 : 220;
+const RSS_CRITICAL_MB = process.platform === 'darwin' ? 800 : 280;
 
 const MONITOR_NORMAL_MS = 20_000;
 const MONITOR_ELEVATED_MS = 10_000;
 const MONITOR_CRITICAL_MS = 5_000;
 const CLEANUP_INTERVAL_MS = 30_000;
+const EMERGENCY_REPEAT_MS = 60_000;
 const RENDERER_REPORT_TIMEOUT_MS = 90_000;
 
 
@@ -51,6 +40,7 @@ class MemoryManager {
 
     this._pressureLevel = 'normal';
     this._emergencyMode = false;
+    this._lastEmergencyAt = 0;
 
     this._emergencyCallbacks = [];
 
@@ -124,19 +114,18 @@ class MemoryManager {
 
     if (rssMB >= RSS_CRITICAL_MB) {
       this._pressureLevel = 'critical';
-      if (!this._emergencyMode) {
+      if (!this._emergencyMode || Date.now() - this._lastEmergencyAt > EMERGENCY_REPEAT_MS) {
         console.warn('[MemoryManager] CRITICAL: rss=' + rssMB.toFixed(1) + 'MB — entering emergency mode');
         this._emergencyMode = true;
+        this._lastEmergencyAt = Date.now();
         this._emergencyCleanup();
       }
-      if (this._gc) { try { this._gc(); } catch (_) {} }
     } else if (rssMB >= RSS_HARD_MB) {
       this._pressureLevel = 'elevated';
       if (prevLevel !== 'critical' && prevLevel !== 'elevated') {
         console.warn('[MemoryManager] HARD pressure: rss=' + rssMB.toFixed(1) + 'MB — aggressive cleanup');
+        this._runCleanup();
       }
-      this._runCleanup();
-      if (this._gc) { try { this._gc(); } catch (_) {} }
       this._emergencyMode = false;
     } else if (rssMB >= RSS_SOFT_MB) {
       this._pressureLevel = 'elevated';
@@ -248,16 +237,6 @@ class MemoryManager {
   onEmergencyCleanup(callback) {
     if (typeof callback === 'function') this._emergencyCallbacks.push(callback);
   }
-
-  setOptimizationLevel(level) {
-    const t = _THRESHOLDS[level] || _THRESHOLDS.normal;
-    RSS_SOFT_MB = t.soft;
-    RSS_HARD_MB = t.hard;
-    RSS_CRITICAL_MB = t.critical;
-    console.log('[MemoryManager] Thresholds updated for level:', level,
-      '— soft:', RSS_SOFT_MB + 'MB, hard:', RSS_HARD_MB + 'MB, critical:', RSS_CRITICAL_MB + 'MB');
-  }
-
 
   getStats() {
     const mem = process.memoryUsage();

@@ -12,6 +12,7 @@
   let _recapPlaylistId = null;
   let _recapPlaylistName = '';
   let _recapPromise = null;
+  let _pageGeneration = 0;
 
   function _t(key, params) {
     return App.i18n.t(key, params);
@@ -43,7 +44,30 @@
     return Math.ceil((items || []).length / 2) || 1;
   }
 
+  function _releasePageMemory() {
+    _pageGeneration++;
+    if (_replayEl) _closeReplay();
+    _data = null;
+    _topTracks = [];
+    _recapTrackIds = [];
+    _recapPromise = null;
+    _replaySlides = null;
+    if (_bgm) {
+      _bgm.profiles = Object.create(null);
+      _bgm.transitionPoints = Object.create(null);
+      _bgm.pending = Object.create(null);
+      _bgm = null;
+    }
+  }
+
+  var _cleanupRegistered = false;
+
   page.render = function (container) {
+    _pageGeneration++;
+    if (!_cleanupRegistered && window.MemoryManager && window.MemoryManager.onNavigationCleanup) {
+      window.MemoryManager.onNavigationCleanup(_releasePageMemory);
+      _cleanupRegistered = true;
+    }
     if (_replayEl) _closeReplay();
     _recapPlaylistId = null;
     _recapPlaylistName = '';
@@ -54,14 +78,14 @@
         <div class="page-top">
           <div class="page-header">
             <div class="page-header-left">
-              <h1 class="page-title" data-i18n="yearlyReport.title">年度周报</h1>
+              <h1 class="page-title" data-i18n="yearlyReport.title">年度回顾</h1>
             </div>
           </div>
         </div>
         <div class="yr-report-body" id="yr-report-body">
           <div class="yr-loading">
             <span class="material-symbols-rounded">progress_activity</span>
-            <p data-i18n="yearlyReport.loading">正在整理你的年度回忆…</p>
+            <p data-i18n="yearlyReport.loading">正在生成年度回顾…</p>
           </div>
         </div>
       </div>
@@ -71,7 +95,9 @@
 
   function _load() {
     const year = new Date().getFullYear();
+    const generation = _pageGeneration;
     App.utils.call('get_yearly_report', String(year)).then(function (raw) {
+      if (generation !== _pageGeneration) return;
       _data = JSON.parse(raw);
       _topTracks = Array.isArray(_data.topTracks) ? _data.topTracks : [];
       _recapTrackIds = Array.isArray(_data.recapTrackIds) && _data.recapTrackIds.length
@@ -79,6 +105,7 @@
         : _topTracks.map(function (track) { return track.id; });
       _renderReport();
     }).catch(function (err) {
+      if (generation !== _pageGeneration) return;
       console.error('[yearly_report] load failed:', err);
       const host = document.getElementById('yr-report-body');
       if (host) {
@@ -726,10 +753,10 @@
       if (!playable) return null;
       const resolved = Object.assign({}, track, { path: playable, filePath: playable });
       const ensure = App.profileClient && App.profileClient.ensure
-        ? App.profileClient.ensure(resolved)
+        ? App.profileClient.ensure(resolved, { retain: false })
         : Promise.resolve(null);
       return ensure.then(function (profile) {
-        if (profile) {
+        if (profile && _bgm && _bgm.pending[id] === resolving) {
           _bgm.profiles[id] = profile;
           _bgmComputePlans(_replaySlides);
         }

@@ -48,6 +48,7 @@ class LibraryWorkerHost {
         separators: this._settings.get('artist_separators', ';') || ';',
       },
     });
+    if (w.unref) w.unref();
     this._worker = w;
     w.on('message', (msg) => {
       if (msg && msg.type === 'scan_status') {
@@ -115,6 +116,19 @@ class LibraryWorkerHost {
   dumpTracks() { return this._request('dump', { what: 'tracks' }); }
   dumpAlbums() { return this._request('dump', { what: 'albums' }); }
   dumpArtists() { return this._request('dump', { what: 'artists' }); }
+  extractCover(filePath) { return this._request('extract_cover', { filePath }); }
+  extractEmbeddedLyrics(trackId) {
+    return this._request('extract_embedded_lyrics', { trackId });
+  }
+
+  query(what, args = []) {
+    return this._request('query', { what, args });
+  }
+
+  invalidateCaches() {
+    if (!this._worker) return;
+    try { this._worker.postMessage({ id: 0, type: 'invalidate_caches' }); } catch {  }
+  }
 
   setSeparators(value) {
     if (this._closed) return;
@@ -123,14 +137,16 @@ class LibraryWorkerHost {
   }
 
   stop() {
-    if (this._closed) return;
+    if (this._closed) return Promise.resolve();
     this._closed = true;
     this._cancelIdleShutdown();
     this._failAll(new Error('library worker stopped'));
     if (this._worker) {
-      try { this._worker.terminate(); } catch {  }
+      const worker = this._worker;
       this._worker = null;
+      try { return worker.terminate().catch(() => {}); } catch {  }
     }
+    return Promise.resolve();
   }
 }
 

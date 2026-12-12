@@ -79,6 +79,15 @@ contextBridge.exposeInMainWorld('__electronAPI', {
 
   taskbarLyricsSend: (channel, ...args) => ipcRenderer.send('taskbar_lyrics:' + channel, ...args),
 
+  // 桌面歌词窗（独立悬浮窗）：只收主进程状态 + 回报工具条动作。
+  onDesktopLyrics: (callback) => {
+    const handler = (_e, data) => callback(data);
+    ipcRenderer.on('desktop_lyrics:state', handler);
+    return () => ipcRenderer.removeListener('desktop_lyrics:state', handler);
+  },
+
+  desktopLyricsCommand: (cmd) => ipcRenderer.send('desktop_lyrics:command', String(cmd || '')),
+
   onSmtc: (channel, callback) => {
     const fullChannel = 'smtc:' + channel;
     const handler = (_e, data) => callback(data);

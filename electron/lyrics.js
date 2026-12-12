@@ -20,6 +20,15 @@ const TIMEOUT = 8000;
 const TIME_RE = /\[(\d{2}):(\d{2})(?:[\.:](\d{2,3}))?\]/g;
 
 const _fetchCache = new Map();
+const FETCH_CACHE_MAX = 80;
+
+function _cacheLyrics(key, value) {
+  _fetchCache.delete(key);
+  _fetchCache.set(key, value);
+  while (_fetchCache.size > FETCH_CACHE_MAX) {
+    _fetchCache.delete(_fetchCache.keys().next().value);
+  }
+}
 
 
 function _request(urlStr, { method = 'GET', body = null, headers = null, json = false } = {}) {
@@ -338,7 +347,7 @@ async function searchLrclib(query) {
     const songs = results.map((r) => {
       const songId = String(r.id);
       if (r.syncedLyrics || r.plainLyrics) {
-        _fetchCache.set('lrclib:' + songId, {
+        _cacheLyrics('lrclib:' + songId, {
           lyrics: r.syncedLyrics || r.plainLyrics || '',
           has_translation: false,
           has_romaji: false,

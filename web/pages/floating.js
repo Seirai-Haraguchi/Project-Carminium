@@ -45,9 +45,16 @@
     var sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
     return Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2);
   }
+  var JP_KANA_RE = /[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9D]/;
+  // 字段里出现假名 → 整段换成日文字体（与主窗口同一规则）
+  function markJpKana(el) {
+    if (!el) return;
+    el.classList.toggle('jp-ui-kana', JP_KANA_RE.test(el.textContent || ''));
+  }
   function setTitle(text) {
     if (window.Marquee) window.Marquee.setText(els.title, text || '');
     else els.title.textContent = text || '';
+    markJpKana(els.title);
   }
   function setBar(pct) {
     pct = Math.max(0, Math.min(100, pct || 0));
@@ -104,6 +111,7 @@
     lastCurSec = lastDurSec = -1;
     setTitle(track ? (track.title || App.i18n.t('common.unknownTrack')) : App.i18n.t('common.notPlaying'));
     els.artist.textContent = track ? (track.artist || App.i18n.t('common.unknownArtist')) : '—';
+    markJpKana(els.artist);
     els.coverImg.hidden = true;
     els.coverImg.removeAttribute('src');
     els.coverIcon.hidden = false;
@@ -157,7 +165,7 @@
     '--md-primary', '--md-on-primary', '--md-sys-state-hover-state-layer-opacity',
     '--md-sys-shape-corner-large', '--md-sys-shape-corner-extra-large',
     '--pressed-morph-shape', '--motion-effects-fast', '--motion-spatial-fast',
-    '--ui-font'
+    '--ui-font', '--jp-ui-font-stack'
   ];
   function fitScale() {
     if (!els.root) return;
@@ -176,21 +184,11 @@
       if (v) root.style.setProperty(SYNC_TOKENS[i], v);
       else root.style.removeProperty(SYNC_TOKENS[i]);
     }
-    // 日语 UI 字体 @font-face 与开关（含假名字段自动落到日文字体）
+    // 日语 UI 字体开关（字段里出现假名时整段换成日文字体）
     var jpOn = r.classList.contains('jp-ui-font');
     root.classList.toggle('jp-ui-font', jpOn);
-    var srcEl = op.document.getElementById('jp-ui-font-face');
-    var mine = document.getElementById('jp-ui-font-face');
-    if (srcEl) {
-      if (!mine) {
-        mine = document.createElement('style');
-        mine.id = 'jp-ui-font-face';
-        document.head.appendChild(mine);
-      }
-      mine.textContent = srcEl.textContent;
-    } else if (mine) {
-      mine.textContent = '';
-    }
+    markJpKana(els.title);
+    markJpKana(els.artist);
   }
 
   function applySettings(settings) {
